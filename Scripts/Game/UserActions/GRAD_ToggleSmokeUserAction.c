@@ -1,27 +1,33 @@
+//! BLUFOR starts the smoke to capture the barrel, stopping it resets the capture
 class GRAD_ToggleSmokeUserAction : ScriptedUserAction
 {
-	private GRAD_BarrelSmokeComponent m_BarrelSmokeComponent;
+	protected GRAD_BarrelSmokeComponent m_BarrelSmokeComponent;
 	
 	//------------------------------------------------------------------------------------------------
-	override bool CanBeShownScript(IEntity user)
+	override void Init(IEntity pOwnerEntity, GenericComponent pManagerComponent)
 	{
-		return true;
+		m_BarrelSmokeComponent = GRAD_BarrelSmokeComponent.Cast(pOwnerEntity.FindComponent(GRAD_BarrelSmokeComponent));
+		
+		if (!m_BarrelSmokeComponent)
+			Print("OTF - No Barrel Smoke Component", LogLevel.ERROR);
 	}
-
+	
 	//------------------------------------------------------------------------------------------------
 	override bool CanBePerformedScript(IEntity user)
-	{	
-		if (!m_BarrelSmokeComponent) // Do nothing if there is no barrel smoke component
+	{
+		if (!m_BarrelSmokeComponent || GRAD_OTF_Utils.GetPhase() != EOnTheFlyPhase.GAME)
+			return false;
+		
+		if (m_BarrelSmokeComponent.IsSmoking())
+			return true;
+		
+		// OPFOR would start the capture for the enemy
+		int playerId = GetGame().GetPlayerManager().GetPlayerIdFromControlledEntity(user);
+		if (GRAD_OTF_Utils.GetPlayerSide(playerId) != GRAD_OTF_Utils.SIDE_BLUFOR)
 		{
-			Print("OTF - No Barrel Smoke Component", LogLevel.ERROR);
-			
+			SetCannotPerformReason("BLUFOR only");
 			return false;
 		}
-		
-		GRAD_OnTheFlyManager otfManager = GRAD_OnTheFlyManager.GetInstance();
-		
-		if(!otfManager || (otfManager.GetOnTheFlyPhase() != EOnTheFlyPhase.GAME))
-			return false;
 		
 		return true;
 	}
@@ -29,28 +35,18 @@ class GRAD_ToggleSmokeUserAction : ScriptedUserAction
 	//------------------------------------------------------------------------------------------------
 	override void PerformAction(IEntity pOwnerEntity, IEntity pUserEntity)
 	{
-		if (m_BarrelSmokeComponent.IsSmoking())
-			m_BarrelSmokeComponent.DisableSmoke();
-		else
-			m_BarrelSmokeComponent.EnableSmoke();
+		if (m_BarrelSmokeComponent)
+			m_BarrelSmokeComponent.SetSmoking(!m_BarrelSmokeComponent.IsSmoking());
 	}
 
 	//------------------------------------------------------------------------------------------------
 	override bool GetActionNameScript(out string outName)
 	{
-		if(m_BarrelSmokeComponent.IsSmoking())
-		{
+		if (m_BarrelSmokeComponent && m_BarrelSmokeComponent.IsSmoking())
 			outName = "Disable Smoke";
-		} else
-		{
+		else
 			outName = "Enable Smoke";
-		}
+		
 		return true;
-	}
-
-	//------------------------------------------------------------------------------------------------
-	override void Init(IEntity pOwnerEntity, GenericComponent pManagerComponent)
-	{
-		m_BarrelSmokeComponent = GRAD_BarrelSmokeComponent.Cast(pOwnerEntity.FindComponent(GRAD_BarrelSmokeComponent));
 	}
 }

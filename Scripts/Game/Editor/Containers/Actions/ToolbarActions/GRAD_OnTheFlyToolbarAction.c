@@ -26,9 +26,12 @@ class GRAD_OnTheFlyToolbarAction : SCR_EditorToolbarAction
 	{
 		GRAD_OnTheFlyManager otfManager = GRAD_OnTheFlyManager.GetInstance();
 		
+		if (!otfManager)
+			return;
+		
 		int onTheFlyPhase = otfManager.GetOnTheFlyPhase();
 		
-		if (onTheFlyPhase == EOnTheFlyPhase.GAME)
+		if (onTheFlyPhase >= EOnTheFlyPhase.GAME)
 			onTheFlyPhase = EOnTheFlyPhase.GAMEMASTER;
 		else
 			onTheFlyPhase += 1;

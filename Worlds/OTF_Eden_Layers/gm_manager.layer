@@ -9,99 +9,241 @@ SCR_AIWorld : "{70CCCF16487C927F}Prefabs/AI/SCR_AIWorld_Eden.et" {
   NavmeshWorldComponent "{5584F30EEFEE1223}" {
    NavmeshSettings ChimeraNavmeshWorld "{50FC63BEBE3973C5}" {
     NavmeshFilesConfig BaseNavmeshFilesConfig "{5CF6FEFBD1A09749}" {
-     NavmeshFile "{C35ECF3276824653}worlds/GameMaster/Navmeshes/GM_Eden_vehicles.nmn"
+     NavmeshFile "{C35ECF3276824654}worlds/GameMaster/Navmeshes/GM_Eden_vehicles.nmn"
     }
    }
   }
  }
  coords 6403.255 158.197 6411.668
 }
-PerceptionManager PerceptionManager1 : "{028DAEAD63E056BE}Prefabs/World/Game/PerceptionManager.et" {
- coords 11329.956 192.476 17129.012
-}
-TagManager : "{2FA9E172CAB1857A}Prefabs/MP/Managers/TagManager.et" {
- coords 6402.955 158.197 6431.696
-}
-PS_GameModeCoop PS_GameMode_Lobby1 : "{9C2001FE7A2F2281}Prefabs/MP/Modes/PS_GameMode_Lobby.et" {
+COA_Gamemode COA_Lobby : "{6A996BBFCEB37E78}Prefabs/!Systems/!Lobby/COA_Lobby.et" {
+ components {
+  GRAD_OTF_ReplayManager "{67C1A0F39130300A}" {
+  }
+ }
  coords 6628.146 157.608 6465.25
- m_bMarkersOnlyOnBriefing 0
- m_bRemoveRedundantUnits 1
- m_iFreezeTime 0
- {
-  SCR_FactionManager "5EF5512A533A11FE" {
-   ID "5ED9088735FF2D8B"
-   Factions {
-    SCR_Faction "{56DEAC40D2DBC8B1}" {
-     m_bIsPlayable 1
-     m_CallsignInfo SCR_FactionCallsignInfo "{5DA0F2A6677ADA9E}" {
-      m_aSquadNames {
-       SCR_CallsignInfo "{5F0ABB0532BCB519}" {
-        m_sCallsign "Greyhound"
-       }
-       SCR_CallsignInfo "{5F0ABB053A909584}" {
-        m_sCallsign "Pitbull"
-       }
-       SCR_CallsignInfo "{5F0ABB0546F93A25}" {
-        m_sCallsign "Shepherd"
-       }
-       SCR_CallsignInfo "{6090863B145D65AD}" {
-        m_sCallsign "Terrier"
-       }
-       SCR_CallsignInfo "{6090863B179BD1C1}" {
-        m_sCallsign "Beagle"
-       }
-       SCR_CallsignInfo "{6090863B1109C582}" {
-        m_sCallsign "Mastiff"
-       }
-      }
-      m_sCallsignGroupFormat "%3"
-      m_sCallsignCharacterFormat "%3: %4"
-      m_sCallsignCharacterWithRoleFormat "%3: %4"
-     }
-    }
-    SCR_Faction "{56DEAC40D3C2E623}" {
-     m_bIsPlayable 1
-     m_CallsignInfo SCR_FactionCallsignInfo "{5DA0F2A67DFB8809}" {
-      m_aSquadNames {
-       SCR_CallsignInfo "{5F0ABB06E4F02D36}" {
-        m_sCallsign "Moscow"
-       }
-       SCR_CallsignInfo "{5F0ABB060E6F478E}" {
-        m_sCallsign "Rostov"
-       }
-       SCR_CallsignInfo "{5F0ABB061E6B9DC9}" {
-        m_sCallsign "Sochi"
-       }
-       SCR_CallsignInfo "{6090863B679E4DA7}" {
-        m_sCallsign "Kazan"
-       }
-       SCR_CallsignInfo "{6090863B666448C5}" {
-        m_sCallsign "Irkutsk"
-       }
-       SCR_CallsignInfo "{6090863B66211256}" {
-        m_sCallsign "Omsk"
-       }
-      }
-      m_sCallsignGroupFormat "%3"
-      m_sCallsignCharacterFormat "%3 %4"
-      m_sCallsignCharacterWithRoleFormat "%3 %4"
-     }
-    }
+ m_bRespawnEnabled 0
+ m_bWaveRespawn 0
+ m_bRallyPointsEnabled 0
+ m_iTimeLimitMinutes 60
+ m_bLockUnusedSlots 0
+ m_bUseCVON 0
+ m_aMissionDescriptors {
+  COA_MissionDescriptor "{67C1A0F391303007}" {
+   m_sTitle "On The Fly"
+   m_sTextData "OPFOR hides a fuel barrel somewhere on the island and fortifies it. BLUFOR has to find and capture it."\
+   ""\
+   "1. The OPFOR commander picks the position of the barrel on the map. Everyone in OPFOR can watch."\
+   "2. OPFOR buys weapons and fortifications at the barrel and digs in. The commander finishes the phase at the barrel."\
+   "3. The BLUFOR commander picks a spawn position outside the circle on the map."\
+   "4. BLUFOR buys weapons and vehicles at the flag."\
+   "5. The battle begins. BLUFOR has 60 minutes."
+   m_aFactionKeys {
    }
+   m_bShowForAnyFaction 1
   }
-  SCR_EditorSettingsEntity {
-   coords -2020.472 -132.255 4682.869
-   m_bIsUnlimitedEditorLegal 1
+  COA_MissionDescriptor "{67C1A0F391303008}" {
+   m_sTitle "BLUFOR Briefing"
+   m_sTextData "You win by capturing the barrel (stand next to it and start the smoke) or by eliminating OPFOR."\
+   ""\
+   "Commander: open the map, click a position, then press Enter (gamepad: Y) to spawn there. Your side sees the marker. Vehicles are delivered next to the flag."
+   m_aFactionKeys {
+    "BLUFOR"
+   }
+   m_bShowForAnyFaction 0
   }
+  COA_MissionDescriptor "{67C1A0F391303009}" {
+   m_sTitle "OPFOR Briefing"
+   m_sTextData "You win by eliminating BLUFOR or by holding out for 60 minutes. Protect the barrel and stop its smoke if BLUFOR started it."\
+   ""\
+   "Commander: open the map, click a position, then press Enter (gamepad: Y) to spawn there with the barrel. Your side sees the marker."
+   m_aFactionKeys {
+    "OPFOR"
+   }
+   m_bShowForAnyFaction 0
+  }
+ }
+ m_iFactionOneRatio 3
+ m_iFactionTwoRatio 2
+ m_sFactionOneKey "BLU"
+ m_sFactionTwoKey "OPF"
+ m_BLUFORSlots {
+  COA_SlottingGroup "{67C1A0F39130300B}" {
+   m_sCallsign "COY"
+   m_FlagType SIGNAL
+   m_aSlots {
+    COMPANY_COMMANDER
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+  COA_SlottingGroup "{67C1A0F39130300C}" {
+   m_sCallsign "1-1"
+   m_FlagType INFANTRY
+   m_aSlots {
+    SQUAD_LEAD
+    MEDIC
+    AUTOMATIC_RIFLEMAN
+    RIFLEMAN_ANTITANK
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+  COA_SlottingGroup "{67C1A0F39130300D}" {
+   m_sCallsign "1-2"
+   m_FlagType INFANTRY
+   m_aSlots {
+    SQUAD_LEAD
+    MEDIC
+    AUTOMATIC_RIFLEMAN
+    RIFLEMAN_ANTITANK
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+  COA_SlottingGroup "{67C1A0F39130300E}" {
+   m_sCallsign "1-3"
+   m_FlagType INFANTRY
+   m_aSlots {
+    SQUAD_LEAD
+    MEDIC
+    AUTOMATIC_RIFLEMAN
+    RIFLEMAN_ANTITANK
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+  COA_SlottingGroup "{67C1A0F39130300F}" {
+   m_sCallsign "1-4"
+   m_FlagType INFANTRY
+   m_aSlots {
+    SQUAD_LEAD
+    MEDIC
+    AUTOMATIC_RIFLEMAN
+    RIFLEMAN_ANTITANK
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+  COA_SlottingGroup "{67C1A0F391303010}" {
+   m_sCallsign "1-5"
+   m_FlagType INFANTRY
+   m_aSlots {
+    SQUAD_LEAD
+    MEDIC
+    AUTOMATIC_RIFLEMAN
+    RIFLEMAN_ANTITANK
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+ }
+ m_OPFORSlots {
+  COA_SlottingGroup "{67C1A0F391303011}" {
+   m_sCallsign "COY"
+   m_FlagType SIGNAL
+   m_aSlots {
+    COMPANY_COMMANDER
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+  COA_SlottingGroup "{67C1A0F391303012}" {
+   m_sCallsign "1-1"
+   m_FlagType INFANTRY
+   m_aSlots {
+    SQUAD_LEAD
+    MEDIC
+    AUTOMATIC_RIFLEMAN
+    RIFLEMAN_ANTITANK
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+  COA_SlottingGroup "{67C1A0F391303013}" {
+   m_sCallsign "1-2"
+   m_FlagType INFANTRY
+   m_aSlots {
+    SQUAD_LEAD
+    MEDIC
+    AUTOMATIC_RIFLEMAN
+    RIFLEMAN_ANTITANK
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+  COA_SlottingGroup "{67C1A0F391303014}" {
+   m_sCallsign "1-3"
+   m_FlagType INFANTRY
+   m_aSlots {
+    SQUAD_LEAD
+    MEDIC
+    AUTOMATIC_RIFLEMAN
+    RIFLEMAN_ANTITANK
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+  COA_SlottingGroup "{67C1A0F391303015}" {
+   m_sCallsign "1-4"
+   m_FlagType INFANTRY
+   m_aSlots {
+    SQUAD_LEAD
+    MEDIC
+    AUTOMATIC_RIFLEMAN
+    RIFLEMAN_ANTITANK
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+  COA_SlottingGroup "{67C1A0F391303016}" {
+   m_sCallsign "1-5"
+   m_FlagType INFANTRY
+   m_aSlots {
+    SQUAD_LEAD
+    MEDIC
+    AUTOMATIC_RIFLEMAN
+    RIFLEMAN_ANTITANK
+    RIFLEMAN
+   }
+   m_eRespawnPoolType PER_SLOT
+   m_iGroupRespawns -1
+  }
+ }
+ m_iBLUFORTickets 0
+ m_iOPFORTickets 0
+ m_iINDFORTickets 0
+ m_iCIVTickets 0
+ m_BLUFORGearScriptSettings COA_GearScriptContainer "{64570ACB9B419A7B}" {
+  m_rGearScript "{67C1A0F3911C2B40}Configs/Gearscripts/OTF_GS_US80s.conf"
+  m_bEnableBFT 1
+  m_bEnableLeadershipRadios 1
+  m_bEnableGIRadios 0
+  m_bEnableRTORadios 1
+ }
+ m_OPFORGearScriptSettings COA_GearScriptContainer "{64570ACB9B11EAAD}" {
+  m_rGearScript "{67C1A0F3911C2B41}Configs/Gearscripts/OTF_GS_USSR80s.conf"
+  m_bEnableBFT 1
+  m_bEnableLeadershipRadios 1
+  m_bEnableGIRadios 0
+  m_bEnableRTORadios 1
  }
 }
 SCR_MapLocator {
  coords 6403.255 158.197 6411.668
  m_WorldDirections SCR_MapLocationQuadHint "{5AAA92CD91D1D8F5}" : "{ABA21F381437DFE8}Configs/Map/MapLocatorHints/LocationHintsEveron.conf" {
  }
-}
-HitRegistrationManager HitRegManager1 : "{0EDA3D48791120DD}Prefabs/MP/HitRegManager.et" {
- coords 6402.14 158.197 6430.692
 }
 GRAD_OnTheFlyManager : "{7B10C06626B2BEEE}Prefabs/GRAD_OnTheFlyManager.et" {
  coords 4628.41 27.503 11135.438

@@ -1,7 +1,30 @@
 [BaseContainerProps()]
 modded class ADM_MerchandiseVehicle: ADM_MerchandiseType
 {
+	protected static const int OTF_SPAWN_ATTEMPTS = 60;
+	
 	//------------------------------------------------------------------------------------------------
+	//! Entity around which the purchase is spawned, null for the shop itself
+	protected IEntity GetSpawnCenterEntity(ADM_ShopBaseComponent shop)
+	{
+		GRAD_OnTheFlyManager otfManager = GRAD_OnTheFlyManager.GetInstance();
+		if (!otfManager)
+			return null;
+		
+		return otfManager.GetBluforVehicleSpawn();
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Closest and furthest distance from the center in meters
+	protected void GetSpawnRadius(out float radiusMin, out float radiusMax)
+	{
+		radiusMin = 5;
+		radiusMax = 75;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Looks for a free position with a growing distance. If there is none the last one is returned, which
+	//! CanRespawn then rejects.
 	override EntitySpawnParams GetVehicleSpawnTransform(ADM_ShopBaseComponent shop)
 	{
 		EntitySpawnParams params = EntitySpawnParams();
@@ -9,34 +32,88 @@ modded class ADM_MerchandiseVehicle: ADM_MerchandiseType
 		
 		if (m_SpawnPosition && !shop.IsInherited(ADM_PhysicalShopComponent))
 		{
-			m_SpawnPosition.GetWorldTransform(params.Transform);
+			m_SpawnPosition.Init(shop.GetOwner());
+			m_SpawnPosition.GetModelTransform(params.Transform);
 			params.Transform[3] = shop.GetOwner().CoordToParent(params.Transform[3]);
-		} 
+		}
 		else
 		{
-			IEntity vehicleSpawn = GetGame().GetWorld().FindEntityByName("BLUFOR_VehicleSpawn");
-			vehicleSpawn.GetTransform(params.Transform);
-			//shop.GetOwner().GetTransform(params.Transform);
-		}		
+			IEntity center = GetSpawnCenterEntity(shop);
+			if (!center)
+				center = shop.GetOwner();
+			
+			// position only: flag, barrel and cone may be tilted
+			params.Transform[3] = center.GetOrigin();
+		}
 		
-		bool foundPositionEmpty = false;
-        int spawnRadiusMin = 5;
-        int spawnRadiusMax = 75;
-
-        while (!foundPositionEmpty) {
-            params.Transform[3][0] = params.Transform[3][0] + Math.RandomFloat(-spawnRadiusMin, spawnRadiusMin);
-			params.Transform[3][2] = params.Transform[3][2] + Math.RandomFloat(-spawnRadiusMin, spawnRadiusMin);
-			params.Transform[3][1] = GetGame().GetWorld().GetSurfaceY(params.Transform[3][0], params.Transform[3][2]);
-            foundPositionEmpty = ADM_Utils.IsSpawnPositionClean(m_sPrefab, params, {});
-            
-            if (spawnRadiusMin < spawnRadiusMax) {
-                spawnRadiusMin += 0.25;
-				Print(string.Format("OTF - Cant find free position, radius '%1'", spawnRadiusMin), LogLevel.NORMAL);
-            }
-        }
+		vector centerPos = params.Transform[3];
+		BaseWorld world = GetGame().GetWorld();
 		
-		Print(string.Format("OTF - Found free position at radius  '%1'", spawnRadiusMin), LogLevel.NORMAL);
+		float radiusMin, radiusMax;
+		GetSpawnRadius(radiusMin, radiusMax);
 		
+		for (int attempt = 0; attempt < OTF_SPAWN_ATTEMPTS; attempt++)
+		{
+			float radius = radiusMin + (radiusMax - radiusMin) * attempt / OTF_SPAWN_ATTEMPTS;
+			float angle = Math.RandomFloat(0, Math.PI2);
+			
+			vector position = centerPos + Vector(Math.Cos(angle) * radius, 0, Math.Sin(angle) * radius);
+			position[1] = world.GetSurfaceY(position[0], position[2]);
+			params.Transform[3] = position;
+			
+			if (ChimeraWorldUtils.TryGetWaterSurfaceSimple(world, position))
+				continue;
+			
+			if (ADM_Utils.IsSpawnPositionClean(m_sPrefab, params, {}))
+				return params;
+		}
+		
+		Print(string.Format("OTF - No free position within %1m for %2", radiusMax, m_sPrefab), LogLevel.WARNING);
 		return params;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Same as the original, but spawns on exactly the position that was checked. Searching a second time
+	//! could end on an occupied one. The replay also needs to know about the bought vehicle.
+	override bool Deliver(IEntity player, ADM_ShopBaseComponent shop, ADM_ShopMerchandise merchandise, int quantity = 1)
+	{
+		if (!Replication.IsServer())
+			return false;
+		
+		EntitySpawnParams params = GetVehicleSpawnTransform(shop);
+		if (!ADM_Utils.IsSpawnPositionClean(m_sPrefab, params, {}))
+			return false;
+		
+		IEntity entity = GetGame().SpawnEntityPrefab(Resource.Load(m_sPrefab), shop.GetOwner().GetWorld(), params);
+		if (!entity)
+			return false;
+		
+		if (entity.GetPhysics())
+			entity.GetPhysics().SetActive(ActiveState.ACTIVE);
+		
+		GRAD_OTF_ReplayManager replayManager = GRAD_OTF_ReplayManager.GetInstance();
+		if (replayManager)
+			replayManager.RegisterVehicle(entity);
+		
+		return true;
+	}
+}
+
+//------------------------------------------------------------------------------------------------
+//! Emplacements like mortars: delivered assembled, right next to the shop
+[BaseContainerProps()]
+class GRAD_MerchandiseStaticWeapon : ADM_MerchandiseVehicle
+{
+	//------------------------------------------------------------------------------------------------
+	override protected IEntity GetSpawnCenterEntity(ADM_ShopBaseComponent shop)
+	{
+		return shop.GetOwner();
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	override protected void GetSpawnRadius(out float radiusMin, out float radiusMax)
+	{
+		radiusMin = 3;
+		radiusMax = 20;
 	}
 }

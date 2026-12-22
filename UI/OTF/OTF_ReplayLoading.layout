@@ -1,0 +1,65 @@
+FrameWidgetClass {
+ Name "rootFrame"
+ Slot FrameWidgetSlot "{67C1A0F3911C2B10}" {
+  Anchor 0 0 1 1
+  PositionX 0
+  OffsetLeft 0
+  PositionY 0
+  OffsetTop 0
+  SizeX 0
+  OffsetRight 0
+  SizeY 0
+  OffsetBottom 0
+ }
+ {
+  ImageWidgetClass "{67C1A0F3911C2B11}" {
+   Name "ProgressBack"
+   Slot FrameWidgetSlot "{67C1A0F3911C2B12}" {
+    Anchor 0.3 0 0.7 0
+    PositionX 0
+    OffsetLeft 0
+    PositionY 170
+    OffsetTop 170
+    SizeX 0
+    OffsetRight 0
+    SizeY 10
+    OffsetBottom -180
+   }
+   Color 0.05 0.05 0.05 0.8
+  }
+  ImageWidgetClass "{67C1A0F3911C2B13}" {
+   Name "ProgressFill"
+   Slot FrameWidgetSlot "{67C1A0F3911C2B14}" {
+    Anchor 0.3 0 0.3 0
+    PositionX 0
+    OffsetLeft 0
+    PositionY 170
+    OffsetTop 170
+    SizeX 0
+    OffsetRight 0
+    SizeY 10
+    OffsetBottom -180
+   }
+   Color 0.761 0.386 0.078 1
+  }
+  TextWidgetClass "{67C1A0F3911C2B15}" {
+   Name "Text0"
+   Slot FrameWidgetSlot "{67C1A0F3911C2B16}" {
+    Anchor 0.3 0 0.7 0
+    PositionX 0
+    OffsetLeft 0
+    PositionY 120
+    OffsetTop 120
+    SizeX 0
+    OffsetRight 0
+    SizeY 44
+    OffsetBottom -164
+   }
+   Text "Loading replay..."
+   "Font Size" 32
+   "Min Font Size" 20
+   "Horizontal Alignment" Center
+   "Vertical Alignment" Center
+  }
+ }
+}

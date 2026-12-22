@@ -1,207 +1,129 @@
 //------------------------------------------------------------------------------------------------
-modded class SCR_ItemPlacementComponent : ScriptComponent
+//! Items carrying a GRAD_PlacementOverrideComponent are placed instantly (no placing animation) and
+//! can be rotated while the preview is shown. Everything else keeps the vanilla behaviour.
+modded class SCR_ItemPlacementComponent
 {
-	// This modification bypasses the placing animation and adds item rotation in preview
-	
-	float m_fPlacementRotation = 0;
-	GRAD_PlacementOverrideComponent m_PlacementOverrideComponent;
-	bool m_bPlacementOverrideEnabled = false;
-	IEntity weaponEntity;
-	
+	protected const float GRAD_ROTATION_STEP = 5;
+
+	protected float m_fPlacementRotation;
+	protected bool m_bPlacementOverrideEnabled;
+	protected IEntity m_HiddenItem;
+
 	//------------------------------------------------------------------------------------------------
 	override protected void StartPlaceItem()
 	{
-		if (!m_bCanPlace)
-			return;
-		
-		IEntity controlledEntity = GetGame().GetPlayerController().GetControlledEntity();
-		if (!controlledEntity)
-			return;
-		
-		SCR_CharacterControllerComponent characterController = GetCharacterController(controlledEntity);
-		if (!characterController)
-			return;
-		
-		characterController.SetDisableWeaponControls(true);
-		characterController.SetDisableMovementControls(true);
-		
-		if (characterController.IsUsingItem())
-			return;
-		
-		ChimeraCharacter character = ChimeraCharacter.Cast(controlledEntity);
-		CharacterAnimationComponent animationComponent = character.GetAnimationComponent();
-		int itemActionId = animationComponent.BindCommand("CMD_Item_Action");
-		vector mat[4];
-		Math3D.MatrixCopy(m_vCurrentMat, mat);
-		PointInfo ptWS = new PointInfo();
-		mat[2] = (mat[3] - character.GetOrigin()).Normalized();
-		mat[1] = vector.Up;
-		mat[0] = Vector(mat[2][2], mat[2][1], -mat[2][0]);
-		ptWS.Set(null, "", mat);
-		
-		ItemUseParameters params = new ItemUseParameters();
-		params.SetEntity(m_EquippedItem);
-		params.SetAllowMovementDuringAction(false);
-		params.SetKeepInHandAfterSuccess(false);
-		params.SetCommandID(itemActionId);
-		params.SetCommandIntArg(1);
-		params.SetMaxAnimLength(15.0);
-		params.SetAlignmentPoint(ptWS);
-		
-		/* ======================================== */
-		// modded: disable placing animation
-		if (m_bPlacementOverrideEnabled)
+		if (!m_bPlacementOverrideEnabled)
 		{
-			ItemUseParameters animParams; // added by mod
-			OnPlacingEnded(m_EquippedItem, true, animParams); // added by mod
-			DisablePreview();
+			super.StartPlaceItem();
+			return;
 		}
-		else
-		{
-			if (characterController.TryUseItemOverrideParams(params))
-			{
-				characterController.m_OnItemUseEndedInvoker.Insert(OnPlacingEnded);
-				DisablePreview();
-			}			
-		}
-		/* ======================================== */
 
-		characterController.GetAnimationComponent().GetCommandHandler().AlignNewTurns();
-		
-		OrientToNormal(m_vCurrentMat[1]);
+		if (!m_PlacedItem || !m_PlaceableItem)
+			return;
+
+		if (m_eCantPlaceReason > 0)
+		{
+			SCR_NotificationsComponent.SendLocal(m_eCantPlaceReason);
+			return;
+		}
+
+		// skip the item usage animation and go straight to the result
+		OnPlacingEnded(m_PlacedItem, true, null);
+		DisablePreview();
 	}
-	
+
 	//------------------------------------------------------------------------------------------------
+	//! Vanilla derives the item orientation from the right vector of the camera, and the position from
+	//! its forward vector. Turning only the right vector rotates the item, and keeps the vanilla
+	//! validation (which then runs against the rotated item).
 	override void UseXYZPlacement(IEntity owner, float maxPlacementDistance, vector cameraMat[4])
 	{
-		// Trace against terrain and entities to detect item placement position
-		TraceParam param = new TraceParam();
-		param.Start = cameraMat[3];
-		param.End = param.Start + cameraMat[2] * maxPlacementDistance;
-		param.Flags = TraceFlags.WORLD | TraceFlags.ENTS;
-		param.Exclude = SCR_PlayerController.GetLocalControlledEntity();
-		param.LayerMask = EPhysicsLayerPresets.Projectile;
-		BaseWorld world = owner.GetWorld();
-		float traceDistance = world.TraceMove(param, ExcludeWaterCallback);
-		m_PreviewEntity.GetTransform(m_vCurrentMat);
-		m_vCurrentMat[3] = param.Start + ((param.End - param.Start) * traceDistance);
-		vector up = param.TraceNorm;
-		
-		IEntity tracedEntity = param.TraceEnt;
-		
-		if (traceDistance == 1) // Assume we didn't hit anything and snap item on the ground
+		if (!m_bPlacementOverrideEnabled)
 		{
-			// Trace against terrain and entities to detect new placement position
-			TraceParam paramGround = new TraceParam();
-			paramGround.Start = param.End + vector.Up;
-			paramGround.End = paramGround.Start - vector.Up * 20;
-			paramGround.Flags = TraceFlags.WORLD | TraceFlags.ENTS;
-			paramGround.Exclude = SCR_PlayerController.GetLocalControlledEntity();
-			paramGround.LayerMask = EPhysicsLayerPresets.Projectile;
-			float traceGroundDistance = world.TraceMove(paramGround, ExcludeWaterCallback);
-			m_PreviewEntity.GetTransform(m_vCurrentMat);
-			m_vCurrentMat[3] = paramGround.Start + ((paramGround.End - paramGround.Start) * traceGroundDistance) + vector.Up * 0.01; // adding 1 cm to avoid collision with object under
-			
-			if (traceGroundDistance < 1)
-				up = paramGround.TraceNorm;
-			
-			tracedEntity = paramGround.TraceEnt;
-		}
-		
-		OrientToNormal(up);
-		
-		m_PreviewEntity.SetTransform(m_vCurrentMat);
-		
-		/* ======================================== */
-		// modded: adding rotation to the preview
-		if (m_bPlacementOverrideEnabled)
-		{
-			vector angles = m_PreviewEntity.GetAngles();
-			angles[1] = angles[1] + m_fPlacementRotation;
-			m_PreviewEntity.SetAngles(angles);
-			m_PreviewEntity.GetTransform(m_vCurrentMat);
-		}
-		/* ======================================== */
-		
-		m_PreviewEntity.Update();
-		
-		IEntity character = SCR_PlayerController.GetLocalControlledEntity();
-		vector characterOrigin = character.GetOrigin();
-		
-		if (Math.AbsFloat(m_vCurrentMat[3][1] - characterOrigin[1] > 0.4)) // Reject based on vertical distance from character
-		{
-			m_bCanPlace = false;
+			super.UseXYZPlacement(owner, maxPlacementDistance, cameraMat);
 			return;
 		}
-		
-		if (vector.Distance(m_vCurrentMat[3], characterOrigin) > maxPlacementDistance) // Reject based on distance from character (the maximum should be dictated by item settings)
-		{
-			m_bCanPlace = false;
-			return;
-		}
-		
-		m_bCanPlace = ValidatePlacement(up, tracedEntity, world, SCR_PlayerController.GetLocalControlledEntity());
+
+		vector rotatedMat[4];
+		Math3D.MatrixCopy(cameraMat, rotatedMat);
+
+		float sin = Math.Sin(m_fPlacementRotation * Math.DEG2RAD);
+		float cos = Math.Cos(m_fPlacementRotation * Math.DEG2RAD);
+		vector right = cameraMat[0];
+		rotatedMat[0] = Vector(right[0] * cos + right[2] * sin, right[1], right[2] * cos - right[0] * sin);
+
+		super.UseXYZPlacement(owner, maxPlacementDistance, rotatedMat);
 	}
-	
-	
+
 	//------------------------------------------------------------------------------------------------
-	override protected void DisablePreview()
+	override protected void EnablePreview(IEntity weapon)
 	{
+		GRAD_DisableOverride();
+
+		GRAD_PlacementOverrideComponent overrideComponent = GRAD_PlacementOverrideComponent.Cast(weapon.FindComponent(GRAD_PlacementOverrideComponent));
+		if (overrideComponent && overrideComponent.GetOverrideVanillaPlacement())
+			GRAD_EnableOverride(weapon);
+
+		super.EnablePreview(weapon);
+	}
+
+	//------------------------------------------------------------------------------------------------
+	override void DisablePreview()
+	{
+		GRAD_DisableOverride();
+		super.DisablePreview();
+	}
+
+	//------------------------------------------------------------------------------------------------
+	protected void GRAD_EnableOverride(IEntity item)
+	{
+		m_bPlacementOverrideEnabled = true;
+
+		// the item is far too big to be shown in the hands of the character
+		m_HiddenItem = item;
+		m_HiddenItem.ClearFlags(EntityFlags.VISIBLE);
+
 		InputManager inputManager = GetGame().GetInputManager();
 		if (!inputManager)
 			return;
 
-		if (m_bPlacementOverrideEnabled)
-		{
-			weaponEntity.SetFlags(weaponEntity.GetFlags() | EntityFlags.VISIBLE);
-			
-			inputManager.ActivateContext("RotatePreviewContext", 0);
-			inputManager.RemoveActionListener("RotateLeft", EActionTrigger.DOWN, RotateLeft);
-			inputManager.RemoveActionListener("RotateRight", EActionTrigger.DOWN, RotateRight);
-		}
-		
-		super.DisablePreview();
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	override protected void EnablePreview(IEntity weapon)
-	{
-		m_PlacementOverrideComponent = GRAD_PlacementOverrideComponent.Cast(weapon.FindComponent(GRAD_PlacementOverrideComponent));
-		
-		weaponEntity = weapon;
-		
-		if (m_PlacementOverrideComponent)
-		{
-			m_bPlacementOverrideEnabled = m_PlacementOverrideComponent.GetOverrideVanillaPlacement();
-		}
-		
-		if (m_bPlacementOverrideEnabled)
-		{
-			weaponEntity.ClearFlags(EntityFlags.VISIBLE);
-			
-			//weaponEntity.SetScale(0.1); // doesn't work; perhaps because weapon is contineously transformed
-			
-			InputManager inputManager = GetGame().GetInputManager();
-			if (!inputManager)
-				return;
-	
-			inputManager.AddActionListener("RotateLeft", EActionTrigger.DOWN, RotateLeft);
-			inputManager.AddActionListener("RotateRight", EActionTrigger.DOWN, RotateRight);
-			inputManager.ActivateContext("RotatePreviewContext", 3600000);
-		}
-		
-		super.EnablePreview(weapon);
+		inputManager.AddActionListener("RotateLeft", EActionTrigger.DOWN, RotateLeft);
+		inputManager.AddActionListener("RotateRight", EActionTrigger.DOWN, RotateRight);
+		inputManager.ActivateContext("RotatePreviewContext", 3600000);
 	}
 
-	//------------------------------------------------------------------------------------------------	
+	//------------------------------------------------------------------------------------------------
+	protected void GRAD_DisableOverride()
+	{
+		if (!m_bPlacementOverrideEnabled)
+			return;
+
+		m_bPlacementOverrideEnabled = false;
+
+		// the item may already be deleted at this point
+		if (m_HiddenItem)
+			m_HiddenItem.SetFlags(EntityFlags.VISIBLE);
+
+		m_HiddenItem = null;
+
+		InputManager inputManager = GetGame().GetInputManager();
+		if (!inputManager)
+			return;
+
+		inputManager.ActivateContext("RotatePreviewContext", 0);
+		inputManager.RemoveActionListener("RotateLeft", EActionTrigger.DOWN, RotateLeft);
+		inputManager.RemoveActionListener("RotateRight", EActionTrigger.DOWN, RotateRight);
+	}
+
+	//------------------------------------------------------------------------------------------------
 	protected void RotateLeft()
 	{
-		m_fPlacementRotation += 5;
+		m_fPlacementRotation += GRAD_ROTATION_STEP;
 	}
-	
-	//------------------------------------------------------------------------------------------------	
+
+	//------------------------------------------------------------------------------------------------
 	protected void RotateRight()
 	{
-		m_fPlacementRotation -= 5;
+		m_fPlacementRotation -= GRAD_ROTATION_STEP;
 	}
-};
+}

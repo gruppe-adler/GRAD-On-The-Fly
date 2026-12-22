@@ -29,6 +29,9 @@ class GRAD_CheckBalanceUserAction : ScriptedUserAction
 	{
 		SCR_InventoryStorageManagerComponent inventory = SCR_InventoryStorageManagerComponent.Cast(pUserEntity.FindComponent(SCR_InventoryStorageManagerComponent));
 		
+		if (!inventory)
+			return;
+		
 		int totalCurrency = ADM_CurrencyComponent.FindTotalCurrencyInInventory(inventory);
 		
 		string title = "On The Fly";
@@ -36,6 +39,6 @@ class GRAD_CheckBalanceUserAction : ScriptedUserAction
 		int duration = 5;
 		bool isSilent = false;
 		
-		SCR_HintManagerComponent.GetInstance().ShowCustomHint(message, title, duration, isSilent);
+		SCR_HintManagerComponent.ShowCustomHint(message, title, duration, isSilent);
 	}
 }

@@ -7,6 +7,16 @@ GenericEntity : "{E55FC02F8C1518A2}Prefabs/Structures/Military/Flags/FlagPole_02
     "{BD4950A188201509}Configs/ShopCategories/Rifles.conf" "{F33BFD2C8453B27F}Configs/ShopCategories/MachineGuns.conf" "{3F39EFFFE7E8E753}Configs/ShopCategories/Magazines.conf" "{211556D7ACE2140B}Configs/ShopCategories/Grenades.conf" "{6A0CDFB7108A69E7}Configs/ShopCategories/Launchers.conf" "{C6A3C02F85B92641}Configs/ShopCategories/Rockets.conf" "{EA73C8038D88FDB3}Configs/ShopCategories/Backpacks.conf" "{C5DFDD83143AE1C7}Configs/ShopCategories/Helicopters.conf" "{22C577631947EB80}Configs/ShopCategories/Wheeled.conf"
    }
    m_AdditionalMerchandise {
+    ADM_ShopMerchandise "{67C1A0F391303026}" {
+     m_Merchandise ADM_MerchandiseVehicle "{67C1A0F391303027}" {
+      m_sPrefab "{3EA6F47D95867114}Prefabs/Vehicles/Wheeled/M998/M1025_armed_M2HB.et"
+     }
+     m_BuyPayment {
+      ADM_PaymentMethodCurrency "{67C1A0F391303028}" {
+       m_Quantity 2500
+      }
+     }
+    }
     ADM_ShopMerchandise "{5EFC80FFD2B8E928}" {
      m_Merchandise ADM_MerchandiseItem "{5EFC80FFE3F971FE}" {
       m_sPrefab "{2EBF60EF24B108FC}Prefabs/Weapons/Magazines/Magazine_556x45_STANAG_30rnd_Ball.et"

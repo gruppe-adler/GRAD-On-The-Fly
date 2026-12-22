@@ -3,26 +3,17 @@ modded class ADM_ShopUI: ChimeraMenuBase
 	protected TextWidget m_wBalance;
 	
 	//------------------------------------------------------------------------------------------------
-	void UpdateBalance()
+	protected void UpdateBalance()
 	{
-		SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerController());
-		
-		IEntity entity = playerController.GetControlledEntity();
+		IEntity entity = SCR_PlayerController.GetLocalControlledEntity();
+		if (!m_wBalance || !entity)
+			return;
 		
 		SCR_InventoryStorageManagerComponent inventory = SCR_InventoryStorageManagerComponent.Cast(entity.FindComponent(SCR_InventoryStorageManagerComponent));
+		if (!inventory)
+			return;
 		
-		int totalCurrency = ADM_CurrencyComponent.FindTotalCurrencyInInventory(inventory);
-		
-		if (m_wBalance)
-		{
-			m_wBalance.SetText(string.Format("Balance %1 $", totalCurrency));
-		}
-		else
-		{
-			// This is not called, perhaps because the class is destroyed
-			GetGame().GetCallqueue().Remove(UpdateBalance);
-			Print("OTF - Update Balance REMOVED", LogLevel.NORMAL);
-		}
+		m_wBalance.SetText(string.Format("Balance %1 $", ADM_CurrencyComponent.FindTotalCurrencyInInventory(inventory)));
 	}
 	
 	//------------------------------------------------------------------------------------------------
@@ -38,6 +29,15 @@ modded class ADM_ShopUI: ChimeraMenuBase
 			return;
 		}
 		
-		GetGame().GetCallqueue().CallLater(UpdateBalance, 100, true); // every 0.1 seconds
+		UpdateBalance();
+		GetGame().GetCallqueue().CallLater(UpdateBalance, 500, true);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	override void OnMenuClose()
+	{
+		super.OnMenuClose();
+		
+		GetGame().GetCallqueue().Remove(UpdateBalance);
 	}
 }

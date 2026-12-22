@@ -1,0 +1,7 @@
+Projectile {
+ ID "DA5C6308000CDEF2"
+ components {
+  GRAD_OTF_ExplosiveTracker "{67C1A0F3911C2B22}" {
+  }
+ }
+}

@@ -1,7 +1,7 @@
 SCR_ChimeraCharacter {
  ID "520EC961A090B1EE"
  components {
-  GRAD_CharacterRoleComponent "{5EFAD1CA30638A4A}" {
+  GRAD_OTF_WeaponFireTracker "{67C1A0F3911C2B30}" {
   }
  }
 }

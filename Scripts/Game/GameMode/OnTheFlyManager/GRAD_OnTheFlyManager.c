@@ -4,6 +4,7 @@ enum EOnTheFlyPhase
 	OPFOR,
 	BLUFOR,
 	GAME,
+	GAMEOVER, //!< the round is decided: replay, then the end screen
 }
 
 [EntityEditorProps(category: "Gruppe Adler", description: "On The Fly Gamemode Manager")]
@@ -11,8 +12,9 @@ class GRAD_OnTheFlyManagerClass : GenericEntityClass
 {
 }
 
-// This class is server-only code
-
+//------------------------------------------------------------------------------------------------
+//! Runs the round: phases, spawn markers, barrel capture and win conditions.
+//! Everything except the getters for replicated state is server-only code.
 class GRAD_OnTheFlyManager : GenericEntity
 {
 	[Attribute(defvalue: "1000", uiwidget: UIWidgets.Slider, enums: NULL, desc: "How long in milliseconds is the win conditions check interval.", category: "On The Fly - Parameters", params: "1000 60000 1000")]
@@ -30,30 +32,63 @@ class GRAD_OnTheFlyManager : GenericEntity
 	[Attribute(defvalue: "1000", uiwidget: UIWidgets.Slider, enums: NULL, desc: "How long should the tracing distance be to convert map in world coordinates", category: "On The Fly - Parameters", params: "1.0 5000.0 1.0")]
 	protected float m_iTracingDistance;
 	
-	protected vector m_OpforSpawnPos;
-	protected vector m_BluforSpawnPos;
+	[Attribute(defvalue: "10", uiwidget: UIWidgets.Slider, enums: NULL, desc: "Seconds between the decision of the round and the replay (or the end screen, if there is nothing to replay)", category: "On The Fly - Parameters", params: "1 60 1")]
+	protected int m_iGameOverDelay;
 	
-	protected bool m_bluforCapturing;
-	protected bool m_bluforCaptured;
-	protected bool m_winConditionActive;
-	protected bool m_debug;
+	[Attribute(defvalue: "10", uiwidget: UIWidgets.Slider, enums: NULL, desc: "Minutes into the GAME phase after which unused fortifications are removed from OPFOR inventories", category: "On The Fly - Parameters", params: "1 60 1")]
+	protected int m_iDeleteFortificationsDelay;
 	
-	protected int m_bluforCapturingProgress;
+	protected static const string HINT_TITLE = "On The Fly";
+	protected static const int SETUP_PHASE_COUNTDOWN = 5 * 60; // seconds
+	protected static const int LATE_JOIN_RADIUS = 30; // m around the spawn point of the side
 	
-	protected bool m_bCheckWinConditionsActive = true;
+	protected bool m_bDebug;
 	
-	protected string m_winnerSide;
+	// barrel capture
+	protected int m_iCaptureProgress;
+	protected bool m_bBluforCaptured;
 	
-	protected IEntity m_otfOpforBarrel;
-	protected IEntity m_otfBluforFlag;
-	protected GRAD_BarrelSmokeComponent m_smokeComponent;
+	// result of the round
+	protected bool m_bRoundDecided;
+	protected string m_sWinnerSide; //!< GRAD_OTF_Utils side key or COA_MissionResultHelper.DRAW
+	protected string m_sWinReason;
 	
-	protected const int MARKER_RADIUS = 1000;
+	// a side can only be eliminated once it had somebody in the fight
+	protected bool m_bBluforSeen;
+	protected bool m_bOpforSeen;
+	
+	protected IEntity m_OpforBarrel;
+	protected IEntity m_BluforFlag;
+	protected IEntity m_BluforVehicleSpawn;
+	
+	// spawn point a commander has picked on the map but not confirmed yet
+	protected bool m_bHasSpawnPreview;
+	protected int m_aSpawnPreviewPos[2];
+	
+	// where the sides have spawned, vector.Zero as long as they haven't
+	protected vector m_vOpforSpawnPos;
+	protected vector m_vBluforSpawnPos;
+	
+	// center of the no-spawn zone, vector.Zero as long as it isn't shown
+	protected vector m_vNoSpawnZonePos;
 	
 	[RplProp()]
 	protected int m_iOnTheFlyPhase;
 	
+	[RplProp()]
+	protected WorldTimestamp m_PhaseStartTime;
+	
 	protected static GRAD_OnTheFlyManager s_Instance;
+	
+	//------------------------------------------------------------------------------------------------
+	// INIT
+	//------------------------------------------------------------------------------------------------
+	
+	//------------------------------------------------------------------------------------------------
+	static GRAD_OnTheFlyManager GetInstance()
+	{
+		return s_Instance;
+	}
 	
 	//------------------------------------------------------------------------------------------------
 	override void EOnInit(IEntity owner)
@@ -62,819 +97,832 @@ class GRAD_OnTheFlyManager : GenericEntity
 		if (!Replication.IsServer())
 			return;
 		
-		// check win conditions every second
-        GetGame().GetCallqueue().CallLater(CheckWinConditions, m_iCheckInterval, true);
-    }
-	
-	//------------------------------------------------------------------------------------------------
-	void OnSynchedMarkerAdded(SCR_MapMarkerBase marker)
-	{
-		if (marker.GetType() != SCR_EMapMarkerType.PLACED_CUSTOM)
-			return; // only custom markers will have marker text that we need
+		GetGame().GetCallqueue().CallLater(CheckWinConditions, m_iCheckInterval, true);
 		
-		string markerText = marker.GetCustomText();
-		Print(string.Format("OTF - Custom Marker '%1' placed.", markerText), LogLevel.NORMAL);
-		markerText.ToLower();
-		if (!(markerText == "debug" || markerText == "opfor" || markerText == "blufor"))
-			return; // we are only interested in these special markers
-		
-		int markerOwnerId = marker.GetMarkerOwnerID();
-		
-		// only characters with the role 'OTF Commander' either BLUFOR or OPFOR are allowed to create teleport markers
-		SCR_PlayerController pc = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(markerOwnerId));
-		SCR_ChimeraCharacter ch = SCR_ChimeraCharacter.Cast(pc.GetControlledEntity());
-		GRAD_CharacterRoleComponent characterRoleComponent = GRAD_CharacterRoleComponent.Cast(ch.FindComponent(GRAD_CharacterRoleComponent));
-		string characterRole = characterRoleComponent.GetCharacterRole();
-		if (characterRole != "OTF Commander")
-		{
-			Print(string.Format("OTF - Wrong role for marker. Current Role '%1'", characterRole), LogLevel.NORMAL);
-			NotifyPlayerWrongRole(markerOwnerId, "OTF Commander");
-			return;
-		}
-		
-		int markerPos[2];
-		marker.GetWorldPos(markerPos);
-		
-		Faction markerOwnerFaction = SCR_FactionManager.SGetPlayerFaction(markerOwnerId);
-		
-		switch (markerText)
-		{
-			case "debug":
-				DebugMarkerCreated(marker, markerPos, markerOwnerFaction);
-				break;
-	
-			case "opfor":
-				OpforMarkerCreated(marker, markerPos, markerOwnerFaction);
-				break;
-			
-			case "blufor":
-				BluforMarkerCreated(marker, markerPos, markerOwnerFaction);
-				break;
-		}
+		// the managers of the lobby may not exist yet
+		GetGame().GetCallqueue().Call(WaitForSafestart);
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	bool BluforCaptured()
+	protected void WaitForSafestart()
 	{
-		return m_bluforCaptured;
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	bool BluforCapturing()
-	{
-
-		return m_bluforCapturing;
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	int BluforCapturingProgress()
-	{
-		return m_bluforCapturingProgress;
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void checkBarrelState()
-	{
-		if (m_bluforCaptured) {
-			Print(string.Format("OTF - Skipping CheckBarrelState: Blufor captured!"), LogLevel.NORMAL);
-			return;
-		}
-			
-		
-		if (!m_otfOpforBarrel) {
-			Print(string.Format("OTF - Skipping CheckBarrelState: No barrel yet"), LogLevel.NORMAL);
-			return;
-		}
-			
-		
-		m_smokeComponent = GRAD_BarrelSmokeComponent.Cast(m_otfOpforBarrel.FindComponent(GRAD_BarrelSmokeComponent));
-		
-		if (!m_smokeComponent) {
-			Print(string.Format("OTF - Skipping CheckBarrelState: smoke component missing"), LogLevel.NORMAL);
-			return;
-		}
-		
-		if (m_smokeComponent.IsSmoking()) {
-			m_bluforCapturing = true;
-		} else {
-			m_bluforCapturing = false;
-		}
-		
-		if (m_bluforCapturing) {
-			m_bluforCapturingProgress = m_bluforCapturingProgress + 1;
-			Print(string.Format("OTF - Capture progress: %1 %", m_bluforCapturingProgress), LogLevel.NORMAL);
-		}
-		
-		if (m_bluforCapturingProgress >= m_iMaxCaptureTime) {
-			m_bluforCaptured = true;
-		}
-		
-		if (!m_bluforCapturing) {
-			m_bluforCapturingProgress = 0;
-			Print(string.Format("OTF - Not capturing: Progress %1 %", m_bluforCapturingProgress), LogLevel.NORMAL);
-		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void CheckWinConditions()
-	{
-		if (!m_bCheckWinConditionsActive)
-			return;
-		
-		if (GetOnTheFlyPhase() != EOnTheFlyPhase.GAME) {
-			Print(string.Format("OTF - Game not started yet"), LogLevel.NORMAL);
-			return;
-		}
-		
-		Print(string.Format("OTF - Checking Win Conditions..."), LogLevel.NORMAL);
-
-		// kill loop if win is achieved already
-		if (m_winConditionActive) {
-			GetGame().GetCallqueue().Remove(CheckWinConditions);
-			Print(string.Format("OTF - Win Condition Active"), LogLevel.NORMAL);
-			return;
-		}
-		
-		// in debug mode we want to test alone without ending the game
-		bool bluforEliminated = factionEliminated("US") && !m_debug;
-		bool opforEliminated = factionEliminated("USSR") && !m_debug;
-		
-		checkBarrelState();		
-		
-		if (bluforEliminated) {
-			m_winConditionActive = true;
-			m_winnerSide = "opfor";
-			Print(string.Format("OTF - Blufor eliminated"), LogLevel.NORMAL);
-		}
-		
-		if (opforEliminated || m_bluforCaptured) {
-			m_winConditionActive = true;
-			m_winnerSide = "blufor";
-			Print(string.Format("OTF - Opfor eliminated"), LogLevel.NORMAL);
-		}
-		
-		// needs to be on last position as would risk to be overwritten
-		if (bluforEliminated && opforEliminated) {
-			m_winConditionActive = true;
-			m_winnerSide = "draw";
-			Print(string.Format("OTF - Both sides eliminated"), LogLevel.NORMAL);
-		}
-		
-		if (m_winConditionActive) {
-			// show game over screen with a 20s delay
-	        GetGame().GetCallqueue().CallLater(showGameOver, 20000, false, m_winnerSide);
-		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void showGameOver(string endType) {
-		SCR_BaseGameMode gameMode = SCR_BaseGameMode.Cast(GetGame().GetGameMode());
-		
-		if (!gameMode) {
-			Print(string.Format("OTF - Gamemode not found in showGameOver"), LogLevel.NORMAL);
-			return;
-		}
-		
-		EGameOverTypes gameOverType;
-		int winFactionId;
-		
-		if (endType == "draw")
-		{
-			gameOverType = EGameOverTypes.FACTION_DRAW;
-		}
-		
-		if (endType == "opfor")
-		{
-			gameOverType = EGameOverTypes.EDITOR_FACTION_VICTORY;
-			winFactionId = GetFactionIdByFactionKey("USSR");
-		}
-		
-		if (endType == "blufor")
-		{
-			gameOverType = EGameOverTypes.EDITOR_FACTION_VICTORY;
-			winFactionId = GetFactionIdByFactionKey("US");
-		}
-		
-		SCR_GameModeEndData endData = SCR_GameModeEndData.CreateSimple(gameOverType, -1, winFactionId);
-		gameMode.EndGameMode(endData);
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	int GetFactionIdByFactionKey(string factionKey)
-	{
-		int factionId = -1;
-		
-		SCR_FactionManager factionManager = SCR_FactionManager.Cast(GetGame().GetFactionManager());
-		
-		SCR_SortedArray<SCR_Faction> outFactions = new SCR_SortedArray<SCR_Faction>();
-		factionManager.GetSortedFactionsList(outFactions);
-		
-		for (int i = 0; i < outFactions.Count(); i++)
-		{
-			if (outFactions[i].GetFactionKey() == factionKey)
-				factionId = factionManager.GetFactionIndex(outFactions[i]);
-		}
-		
-		PrintFormat("OTF - factionKey: %1 factionId: %2", factionKey, factionId);
-		
-		return factionId;
-	}
-		
-	//------------------------------------------------------------------------------------------------
-	bool factionEliminated(string factionName)
-	{
-		return (GetAlivePlayersOfSide(factionName) == 0);
-	}	
-	
-	//------------------------------------------------------------------------------------------------
-	int GetAlivePlayersOfSide(string factionName)
-	{
-		array<int> alivePlayersOfSide = {};
-		
-		array<int> allPlayers = {};
-		GetGame().GetPlayerManager().GetPlayers(allPlayers);
-		foreach(int playerId : allPlayers)
-		{
-			// null check bc of null pointer crash
-			PlayerController pc = GetGame().GetPlayerManager().GetPlayerController(playerId);
-			if (!pc) continue;
-			
-			// Game Master is also a player but perhaps with no controlled entity
-			IEntity controlled = pc.GetControlledEntity();
-			if (!controlled) continue;
-			
-			// null check bc of null pointer crash
-			SCR_ChimeraCharacter ch = SCR_ChimeraCharacter.Cast(controlled);
-			if (!ch) continue;
-			
-			CharacterControllerComponent ccc = ch.GetCharacterController();
-			if (factionName != ch.GetFactionKey() || ccc.IsDead()) continue;
-			
-			alivePlayersOfSide.Insert(playerId);
-		}
-		
-		return alivePlayersOfSide.Count();
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void TeleportFactionToMapPos(Faction faction, string factionName, int mapPos[2], bool isdebug)
-	{
-		if (factionName == "USSR" || isdebug)
-		{
-			vector worldPos = {mapPos[0], 0, mapPos[1]}; 		
-			m_OpforSpawnPos = worldPos;
-			SpawnOpforBarrel(mapPos);
-			Print(string.Format("OTF - Opfor spawn is done, barrel created"), LogLevel.NORMAL);
-						
-			// enter debug mode
-			if (isdebug) {
-				m_debug = true;
-			}			
-		} else {
-			SpawnBluforFlag(mapPos);
-			Print(string.Format("OTF - Blufor spawn is done, spawn vehicle moved"), LogLevel.NORMAL);
-		}
-		
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-		
-		foreach (int playerId : playerIds)
-		{
-			Faction playerFaction = SCR_FactionManager.SGetPlayerFaction(playerId);
-			
-			SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-			
-			if (!playerController)
-			{
-				Print(string.Format("OTF - Player controller missing for player ID: %1 (Skip Teleport)", playerId), LogLevel.WARNING);
-				return;
-			}
-						
-			if (playerFaction == faction)
-			{
-				Print(string.Format("OTF - Player with ID %1 is Member of Faction %2 and will be teleported to %3", playerId, playerFaction.GetFactionKey(), mapPos), LogLevel.NORMAL);
-				playerController.TeleportPlayerToMapPos(playerId, mapPos);
-			}
-		} 
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	protected bool IsBluforSpawnDistanceToShort(int mapPos[2])
-	{
-		vector worldPos = {mapPos[0], 0, mapPos[1]};
-		if (worldPos.Distance(worldPos,m_OpforSpawnPos) < m_iBluforSpawnDistance)
-			return true;
+		COA_SafestartManager safestartManager = COA_SafestartManager.GetInstance();
+		if (safestartManager)
+			safestartManager.m_OnRoundLive.Insert(OnRoundLive);
 		else
-			return false;
+			Print("OTF - No COA_SafestartManager in the world, a game master has to start the round", LogLevel.WARNING);
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	void NotifyFactionCantTeleportYet(Faction faction)
+	//! The safestart of the lobby is over
+	protected void OnRoundLive()
 	{
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-
-		string title = "On The Fly";
-		string message = "Opposing faction did not teleport yet. Wait for the signal.";
-		int duration = m_iNotificationDuration;
-		bool isSilent = false;
-		
-		foreach (int playerId : playerIds)
-		{
-			if (SCR_FactionManager.SGetPlayerFaction(playerId) == faction)
-			{
-				SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-				
-				if (!playerController)
-					return;
-			
-				playerController.ShowHint(message, title, duration, isSilent);
-			}
-		}
+		// a game master may have started the round already
+		if (m_iOnTheFlyPhase == EOnTheFlyPhase.GAMEMASTER)
+			SetOnTheFlyPhase(EOnTheFlyPhase.OPFOR);
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	void NotifyFactionCantTeleportTwice(Faction faction)
-	{
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-
-		string title = "On The Fly";
-		string message = "You can only teleport once. Deal with it.";
-		int duration = m_iNotificationDuration;
-		bool isSilent = false;
-		
-		foreach (int playerId : playerIds)
-		{
-			if (SCR_FactionManager.SGetPlayerFaction(playerId) == faction)
-			{
-				SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-				
-				if (!playerController)
-					return;
-			
-				playerController.ShowHint(message, title, duration, isSilent);
-			}
-		}
-	}
+	// PHASES
+	//------------------------------------------------------------------------------------------------
 	
 	//------------------------------------------------------------------------------------------------
-	void NotifyFactionSpawnTooClose(Faction faction)
-	{
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-
-		string title = "On The Fly";
-		string message = "You need to be at least 1000m away from enemy to spawn.";
-		int duration = m_iNotificationDuration;
-		bool isSilent = false;
-		
-		foreach (int playerId : playerIds)
-		{
-			if (SCR_FactionManager.SGetPlayerFaction(playerId) == faction)
-			{
-				SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-				
-				if (!playerController)
-					return;
-			
-				playerController.ShowHint(message, title, duration, isSilent);
-			}
-		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void NotifyFactionCantTeleport(Faction faction)
-	{
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-
-		string title = "On The Fly";
-		string message = "You can only teleport your own faction. Stop trying.";
-		int duration = m_iNotificationDuration;
-		bool isSilent = false;
-		
-		foreach (int playerId : playerIds)
-		{
-			if (SCR_FactionManager.SGetPlayerFaction(playerId) == faction)
-			{
-				SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-				
-				if (!playerController)
-					return;
-			
-				playerController.ShowHint(message, title, duration, isSilent);
-			}
-		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void NotifyFactionWrongPhaseForMarker(Faction faction)
-	{
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-
-		string title = "On The Fly";
-		string message = "You can't create the marker in this phase.";
-		int duration = m_iNotificationDuration;
-		bool isSilent = false;
-		
-		foreach (int playerId : playerIds)
-		{
-			if (SCR_FactionManager.SGetPlayerFaction(playerId) == faction)
-			{
-				SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-				
-				if (!playerController)
-					return;
-			
-				playerController.ShowHint(message, title, duration, isSilent);
-			}
-		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void NotifyOpposingFactionAfterOpforPhase(Faction faction)
-	{
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-
-		string title = "On The Fly";
-		string message = "OPFOR was teleported. Open your map and choose a spawn point.";
-		int duration = m_iNotificationDuration;
-		bool isSilent = false;
-		
-		foreach (int playerId : playerIds)
-		{
-			if (SCR_FactionManager.SGetPlayerFaction(playerId) != faction)
-			{
-				SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-				
-				if (!playerController)
-					return;
-			
-				playerController.ShowHint(message, title, duration, isSilent);
-			}
-		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void NotifyOpposingFactionAfterBluforPhase(Faction faction)
-	{
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-
-		string title = "On The Fly";
-		string message = "BLUFOR was teleported. The Battle begins.";
-		int duration = m_iNotificationDuration;
-		bool isSilent = false;
-		
-		foreach (int playerId : playerIds)
-		{
-			if (SCR_FactionManager.SGetPlayerFaction(playerId) != faction)
-			{
-				SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-				
-				if (!playerController)
-					return;
-			
-				playerController.ShowHint(message, title, duration, isSilent);
-			}
-		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void NotifyAllOnPhaseChange(int phase)
-	{
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-
-		string title = "On The Fly";
-		string message = string.Format("New phase '%1' entered.", SCR_Enum.GetEnumName(EOnTheFlyPhase, phase));
-		int duration = m_iNotificationDuration;
-		bool isSilent = false;
-		
-		foreach (int playerId : playerIds)
-		{
-			SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-			
-			if (!playerController)
-				return;
-		
-			//playerController.ShowHint(message, title, duration, isSilent);
-			
-			playerController.ShowOverlay(message, duration);
-			
-			if (phase != EOnTheFlyPhase.GAME)
-			{
-				// After Overlay is closed (1 sec later), show the countdown with 5 minutes
-				GetGame().GetCallqueue().CallLater(playerController.ShowCountdown, (duration + 1) * 1000, false, 5*60);
-			}
-			else
-			{
-				// After Overlay is closed (1 sec later), show the timer
-				GetGame().GetCallqueue().CallLater(playerController.ShowTimer, (duration + 1) * 1000, false);
-			}
-		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void NotifyPlayerWrongRole(int playerId, string neededRole)
-	{
-
-		string title = "On The Fly";
-		string message = string.Format("You have the wrong role to create a teleport marker. You need to have the '%1' role.", neededRole);
-		int duration = m_iNotificationDuration;
-		bool isSilent = false;
-		
-		SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-		
-		if (!playerController)
-			return;
-	
-		playerController.ShowHint(message, title, duration, isSilent);
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void AddMarkerToOpposingFaction(Faction faction, SCR_MapMarkerBase marker)
-	{
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-		
-		foreach (int playerId : playerIds)
-		{
-			if (SCR_FactionManager.SGetPlayerFaction(playerId) != faction)
-			{
-				SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-				
-				if (!playerController)
-					return;
-			
-				playerController.InsertMarker(marker);
-			}
-		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void AddBarrelMarkerToAllPlayers()
-	{
-		vector barrelWorldPos = m_otfOpforBarrel.GetOrigin();
-		
-		SCR_MapMarkerBase barrelMarker = new SCR_MapMarkerBase();
-		barrelMarker.SetType(SCR_EMapMarkerType.PLACED_CUSTOM);
-		barrelMarker.SetWorldPos(barrelWorldPos[0], barrelWorldPos[2]);
-		barrelMarker.SetCustomText("barrel");
-		barrelMarker.SetColorEntry(4); // should be red
-		barrelMarker.SetIconEntry(11); // should be flag
-		
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-		
-		bool ussrSynchedMarkerPlaced = false;
-		bool usSynchedMarkerPlaced = false;
-		
-		foreach (int playerId : playerIds)
-		{
-			// only characters with the role 'OTF Commander' either BLUFOR or OPFOR create the barrel marker
-			bool isCommander = false;
-			SCR_PlayerController pc = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-			SCR_ChimeraCharacter ch = SCR_ChimeraCharacter.Cast(pc.GetControlledEntity());
-			GRAD_CharacterRoleComponent characterRoleComponent = GRAD_CharacterRoleComponent.Cast(ch.FindComponent(GRAD_CharacterRoleComponent));
-			string characterRole = characterRoleComponent.GetCharacterRole();
-			if (characterRole != "OTF Commander")
-				continue;
-
-			// create synched marker only once per faction
-			Faction faction = SCR_FactionManager.SGetPlayerFaction(playerId);
-			if (faction.GetFactionKey() == "USSR" && ussrSynchedMarkerPlaced)
-				continue;
-			if (faction.GetFactionKey() == "US" && usSynchedMarkerPlaced)
-				continue;
-			
-			SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-			
-			if (!playerController)
-				return;
-		
-			playerController.InsertMarker(barrelMarker);
-			
-			if (faction.GetFactionKey() == "USSR")
-				ussrSynchedMarkerPlaced = true;
-			if (faction.GetFactionKey() == "US")
-				usSynchedMarkerPlaced = true;
-		}
-	}
-
-	//------------------------------------------------------------------------------------------------
-	void AddBarrelSpawnRadiusMarkerToAllPlayers()
-	{
-		vector barrelWorldPos = m_otfOpforBarrel.GetOrigin();
-		
-		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-		
-		foreach (int playerId : playerIds)
-		{
-
-			SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-			
-			if (!playerController)
-				return;
-		
-			playerController.AddCircleMarker(barrelWorldPos[0] - MARKER_RADIUS, barrelWorldPos[2] + MARKER_RADIUS, barrelWorldPos[0] + MARKER_RADIUS, barrelWorldPos[2] + MARKER_RADIUS);
-		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void SpawnOpforBarrel(int spawnPosMap[2])
-	{
-		if (m_otfOpforBarrel)
-			RplComponent.DeleteRplEntity(m_otfOpforBarrel, false);
-		
-		vector spawnPosition = MapPosToWorldPos(spawnPosMap);
-		
-		EntitySpawnParams params = new EntitySpawnParams();
-		params.Transform[3] = spawnPosition;
-		
-		Resource resource = Resource.Load("{832EFDAE1C4B9B65}Prefabs/GRAD_OTF_Opfor_Barrel.et");
-		IEntity barrel = GetGame().SpawnEntityPrefab(resource, GetGame().GetWorld(), params);
-		
-		m_otfOpforBarrel = barrel;
-		
-		Print(string.Format("OTF - SpawnOpforBarrel executed: %1", m_otfOpforBarrel), LogLevel.NORMAL);
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void SpawnBluforFlag(int spawnPosMap[2])
-	{
-		//----------------------------------------
-		
-		vector spawnPosition = MapPosToWorldPos(spawnPosMap);
-		
-		EntitySpawnParams params = new EntitySpawnParams();
-		params.Transform[3] = spawnPosition;
-		
-		Resource resource = Resource.Load("{D698B2A4491AAC4C}Prefabs/GRAD_OTF_Blufor_Flag.et");
-		IEntity flag = GetGame().SpawnEntityPrefab(resource, GetGame().GetWorld(), params);
-		
-		//----------------------------------------
-		
-		// spawn the traffic cone for vehicle spawn with an offeset of [1, 1]
-		int vehicleSpawnPosMap[2];
-		vehicleSpawnPosMap[0] = spawnPosMap[0] + 1;
-		vehicleSpawnPosMap[1] = spawnPosMap[1] + 1;
-		
-		//----------------------------------------
-		
-		vector vehicleSpawnPosition = MapPosToWorldPos(vehicleSpawnPosMap);
-
-		EntitySpawnParams paramsVehicleSpawn = new EntitySpawnParams();
-		paramsVehicleSpawn.Transform[3] = vehicleSpawnPosition;
-		
-		Resource resourceVehicleSpawn = Resource.Load("{544543D51890CFF6}Prefabs/GRAD_OTF_Blufor_VehicleSpawn.et");
-		IEntity vehicleSpawn = GetGame().SpawnEntityPrefab(resourceVehicleSpawn, GetGame().GetWorld(), paramsVehicleSpawn);
-		
-		//----------------------------------------
-		
-		vehicleSpawn.SetName("BLUFOR_VehicleSpawn");
-		
-		//----------------------------------------
-		
-		m_otfBluforFlag = flag;
-		
-		Print(string.Format("OTF - SpawnBluforFlag executed: %1", m_otfBluforFlag), LogLevel.NORMAL);
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	vector MapPosToWorldPos(int mapPos[2])
-	{
-		BaseWorld world = GetGame().GetWorld();
-		
-		vector worldPos = {mapPos[0], m_iTracingDistance / 2, mapPos[1]}; // start tracing in half tracing height height
-				
-		vector outDir = {0, -1, 0}; // downward direction
-		outDir *= m_iTracingDistance; // trace for x meters
-			
-		autoptr TraceParam trace = new TraceParam();
-		trace.Start = worldPos;
-		trace.End = worldPos + outDir;
-		trace.Flags = TraceFlags.WORLD | TraceFlags.OCEAN | TraceFlags.ENTS;
-		trace.LayerMask = TRACE_LAYER_CAMERA;
-		
-		float traceDis = world.TraceMove(trace, null);
-	        
-		vector newWorldPos = worldPos + outDir * traceDis;
-		
-		return newWorldPos;
-	}
-	
-	//------------------------------------------------------------------------------------------------
+	//! Replicated, valid on server and clients
 	int GetOnTheFlyPhase()
 	{
 		return m_iOnTheFlyPhase;
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	void SetOnTheFlyPhase(int phase)
+	//! Seconds since the current phase started. Replicated, valid on server and clients.
+	float GetPhaseElapsedSeconds()
 	{
-		Rpc(RpcAsk_Authority_SetOnTheFlyPhase, phase);
+		ChimeraWorld world = ChimeraWorld.CastFrom(GetGame().GetWorld());
+		if (!world)
+			return 0;
+		
+		return world.GetServerTimestamp().DiffSeconds(m_PhaseStartTime);
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	[RplRpc(RplChannel.Reliable, RplRcver.Server)]
-	protected void 	RpcAsk_Authority_SetOnTheFlyPhase(int phase)
+	//! Server only
+	void SetOnTheFlyPhase(int phase)
 	{
+		if (!Replication.IsServer())
+			return;
+		
 		m_iOnTheFlyPhase = phase;
+		
+		ChimeraWorld world = ChimeraWorld.CastFrom(GetGame().GetWorld());
+		if (world)
+			m_PhaseStartTime = world.GetServerTimestamp();
 		
 		Replication.BumpMe();
 		
-		NotifyAllOnPhaseChange(phase);
-		
 		Print(string.Format("OTF - Phase '%1' entered (%2)", SCR_Enum.GetEnumName(EOnTheFlyPhase, phase), phase), LogLevel.NORMAL);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	void DebugMarkerCreated(SCR_MapMarkerBase marker, int markerPos[2], Faction markerOwnerFaction)
-	{
-		// allow debug spawn without peer tool
-		TeleportFactionToMapPos(markerOwnerFaction, markerOwnerFaction.GetFactionKey(), markerPos, true);
-		AddMarkerToOpposingFaction(markerOwnerFaction, marker);
-		SetOnTheFlyPhase(EOnTheFlyPhase.GAME);
+		
+		ClearSpawnPreview();
+		
+		GetGame().GetCallqueue().Remove(ShowPhaseClockToAll);
+		GetGame().GetCallqueue().Remove(DeleteFortificationsFromOpforInventories);
+		
+		switch (phase)
+		{
+			case EOnTheFlyPhase.GAMEMASTER:
+				ResetRound();
+				m_vOpforSpawnPos = vector.Zero;
+				m_vBluforSpawnPos = vector.Zero;
+				m_vNoSpawnZonePos = vector.Zero;
+				if (m_OpforBarrel)
+					RplComponent.DeleteRplEntity(m_OpforBarrel, false);
+				break;
+			
+			case EOnTheFlyPhase.GAME:
+				OnGamePhaseStarted();
+				break;
+		}
+		
+		if (phase == EOnTheFlyPhase.GAMEOVER)
+			ClearHudOfAll();
+		else
+			NotifyAllOnPhaseChange(phase);
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	void OpforMarkerCreated(SCR_MapMarkerBase marker, int markerPos[2], Faction markerOwnerFaction)
+	protected void ResetRound()
 	{
-		// manage opfor marker placement
-		if (m_iOnTheFlyPhase != EOnTheFlyPhase.OPFOR) {
-			NotifyFactionWrongPhaseForMarker(markerOwnerFaction);
+		GetGame().GetCallqueue().Remove(StartGameOverPhase);
+		
+		m_bDebug = false;
+		m_iCaptureProgress = 0;
+		m_bBluforCaptured = false;
+		m_bRoundDecided = false;
+		m_sWinnerSide = string.Empty;
+		m_sWinReason = string.Empty;
+		m_bBluforSeen = false;
+		m_bOpforSeen = false;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void OnGamePhaseStarted()
+	{
+		ResetRound();
+		ResetMissionClock();
+		
+		GetGame().GetCallqueue().CallLater(DeleteFortificationsFromOpforInventories, m_iDeleteFortificationsDelay * 60 * 1000, false);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Length of the GAME phase in minutes. This is the time limit of the lobby, 0 means no limit.
+	protected int GetTimeLimitMinutes()
+	{
+		COA_Gamemode gamemode = COA_Gamemode.GetInstance();
+		if (!gamemode)
+			return 0;
+		
+		return gamemode.m_iTimeLimitMinutes;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! The lobby shows the remaining time and warns the players, but its clock starts with the end of the
+	//! safestart. Our time limit is for the battle, so start it again.
+	protected void ResetMissionClock()
+	{
+		COA_GameTimerManager timerManager = COA_GameTimerManager.GetInstance();
+		if (timerManager && GetTimeLimitMinutes() > 0)
+			timerManager.m_iTimeMissionEnds = GetGame().GetWorld().GetWorldTime() + GetTimeLimitMinutes() * 60000;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! OPFOR commander is done building: show the barrel and the no-spawn zone, then it is BLUFOR's turn
+	void FinishOpforPhase()
+	{
+		if (!Replication.IsServer() || m_iOnTheFlyPhase != EOnTheFlyPhase.OPFOR)
 			return;
-		}
-			
-		if (markerOwnerFaction.GetFactionKey() == "USSR") {	
-			TeleportFactionToMapPos(markerOwnerFaction, markerOwnerFaction.GetFactionKey(), markerPos, false);
-			// This will now be done via barrel action
-			// Also the barrel action will add the barrel marker to all players
-			//SetOnTheFlyPhase(EOnTheFlyPhase.BLUFOR);
-			
-			//AddMarkerToOpposingFaction(markerOwnerFaction, marker);
-			//GetGame().GetCallqueue().CallLater(NotifyOpposingFactionAfterOpforPhase, m_iNotificationDuration, false, markerOwnerFaction);
-		} else {
-			NotifyFactionCantTeleport(markerOwnerFaction);
-		}
+		
+		SetOnTheFlyPhase(EOnTheFlyPhase.BLUFOR);
+		
+		AddBarrelSpawnRadiusMarkerToAllPlayers();
+		AddBarrelMarker();
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	void BluforMarkerCreated(SCR_MapMarkerBase marker, int markerPos[2], Faction markerOwnerFaction)
+	// WIN CONDITIONS
+	//------------------------------------------------------------------------------------------------
+	
+	//------------------------------------------------------------------------------------------------
+	bool BluforCaptured()
 	{
-		// manage blufor marker placement
-		if (m_iOnTheFlyPhase != EOnTheFlyPhase.BLUFOR) {
-			NotifyFactionWrongPhaseForMarker(markerOwnerFaction);
+		return m_bBluforCaptured;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	int BluforCapturingProgress()
+	{
+		return m_iCaptureProgress;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void UpdateBarrelCapture()
+	{
+		if (m_bBluforCaptured || !m_OpforBarrel)
+			return;
+		
+		GRAD_BarrelSmokeComponent smokeComponent = GRAD_BarrelSmokeComponent.Cast(m_OpforBarrel.FindComponent(GRAD_BarrelSmokeComponent));
+		if (!smokeComponent)
+			return;
+		
+		if (!smokeComponent.IsSmoking())
+		{
+			if (m_iCaptureProgress > 0)
+				Print(string.Format("OTF - Capture aborted at %1 of %2", m_iCaptureProgress, m_iMaxCaptureTime), LogLevel.NORMAL);
+			
+			m_iCaptureProgress = 0;
 			return;
 		}
 		
-		if (IsBluforSpawnDistanceToShort(markerPos)) {
-			NotifyFactionSpawnTooClose(markerOwnerFaction);
+		if (m_iCaptureProgress == 0)
+			Print("OTF - Capture started", LogLevel.NORMAL);
+		
+		m_iCaptureProgress++;
+		
+		if (m_iCaptureProgress >= m_iMaxCaptureTime)
+			m_bBluforCaptured = true;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void CheckWinConditions()
+	{
+		// the clock stands still until the battle begins
+		if (m_iOnTheFlyPhase < EOnTheFlyPhase.GAME)
+			ResetMissionClock();
+		
+		if (m_iOnTheFlyPhase != EOnTheFlyPhase.GAME || m_bRoundDecided)
+			return;
+		
+		UpdateBarrelCapture();
+		
+		int bluforAlive = GetAlivePlayersOfSide(GRAD_OTF_Utils.SIDE_BLUFOR);
+		int opforAlive = GetAlivePlayersOfSide(GRAD_OTF_Utils.SIDE_OPFOR);
+		
+		if (bluforAlive > 0)
+			m_bBluforSeen = true;
+		
+		if (opforAlive > 0)
+			m_bOpforSeen = true;
+		
+		// in debug mode we want to test alone without ending the game
+		bool bluforEliminated = m_bBluforSeen && bluforAlive == 0 && !m_bDebug;
+		bool opforEliminated = m_bOpforSeen && opforAlive == 0 && !m_bDebug;
+		
+		if (m_bBluforCaptured)
+			DecideRound(GRAD_OTF_Utils.SIDE_BLUFOR, "Barrel captured");
+		else if (bluforEliminated && opforEliminated)
+			DecideRound(COA_MissionResultHelper.DRAW, "Both sides eliminated");
+		else if (bluforEliminated)
+			DecideRound(GRAD_OTF_Utils.SIDE_OPFOR, "BLUFOR eliminated");
+		else if (opforEliminated)
+			DecideRound(GRAD_OTF_Utils.SIDE_BLUFOR, "OPFOR eliminated");
+		else if (GetTimeLimitMinutes() > 0 && !m_bDebug && GetPhaseElapsedSeconds() >= GetTimeLimitMinutes() * 60)
+			DecideRound(GRAD_OTF_Utils.SIDE_OPFOR, "Time is up");
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void DecideRound(string winnerSide, string reason)
+	{
+		m_bRoundDecided = true;
+		m_sWinnerSide = winnerSide;
+		m_sWinReason = reason;
+		
+		Print(string.Format("OTF - Round decided: %1 (%2)", winnerSide, reason), LogLevel.NORMAL);
+		
+		string message;
+		if (winnerSide == COA_MissionResultHelper.DRAW)
+			message = string.Format("Draw - %1", reason);
+		else
+			message = string.Format("%1 wins - %2", winnerSide, reason);
+		
+		foreach (SCR_PlayerController playerController : GetPlayerControllers())
+		{
+			playerController.ShowOverlay(message, m_iGameOverDelay);
+		}
+		
+		GetGame().GetCallqueue().CallLater(StartGameOverPhase, m_iGameOverDelay * 1000, false);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void StartGameOverPhase()
+	{
+		SetOnTheFlyPhase(EOnTheFlyPhase.GAMEOVER);
+		
+		// the replay manager ends the round when the playback is over
+		GRAD_OTF_ReplayManager replayManager = GRAD_OTF_ReplayManager.GetInstance();
+		if (!replayManager || !replayManager.StartReplayForAll())
+			EndRound();
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Move on to the lobby's end screen with the result of the round
+	void EndRound()
+	{
+		if (!Replication.IsServer())
+			return;
+		
+		COA_Gamemode gamemode = COA_Gamemode.GetInstance();
+		if (!gamemode)
+		{
+			Print("OTF - No COA_Gamemode in the world, can't show the end screen", LogLevel.ERROR);
 			return;
 		}
-			
-		if (markerOwnerFaction.GetFactionKey() == "US") {
-			TeleportFactionToMapPos(markerOwnerFaction, markerOwnerFaction.GetFactionKey(), markerPos, false);
-			SetOnTheFlyPhase(EOnTheFlyPhase.GAME);
-			GetGame().GetCallqueue().CallLater(DeleteFortificationsFromOpforInventories, 10*60*1000, false); // after 10 minutes in GAME phase
-			
-        	GetGame().GetCallqueue().CallLater(NotifyOpposingFactionAfterBluforPhase, m_iNotificationDuration, false, markerOwnerFaction);
-		} else {
-			NotifyFactionCantTeleport(markerOwnerFaction);
-		}
+		
+		// an admin may have ended the mission already
+		if (gamemode.m_GamemodeState != COA_EGamemodeState.GAME)
+			return;
+		
+		COA_RplBroadcastManager broadcastManager = COA_RplBroadcastManager.GetInstance();
+		if (broadcastManager)
+			broadcastManager.SetPendingOutroResult(m_sWinnerSide, COA_MissionResultHelper.SanitizeNote(m_sWinReason));
+		
+		gamemode.AdvanceGamemodeState(true);
 	}
-
+	
 	//------------------------------------------------------------------------------------------------
-	void DeleteFortificationsFromOpforInventories()
+	protected int GetAlivePlayersOfSide(string side)
 	{
 		array<int> playerIds = {};
-		GetGame().GetPlayerManager().GetAllPlayers(playerIds);
-
-		Faction faction = GetGame().GetFactionManager().GetFactionByKey("USSR");
-
+		GetGame().GetPlayerManager().GetPlayers(playerIds);
+		
+		int count;
 		foreach (int playerId : playerIds)
 		{
-			if (SCR_FactionManager.SGetPlayerFaction(playerId) == faction)
-			{
-				SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerManager().GetPlayerController(playerId));
-				
-				if (!playerController)
-					return;
-			
-				playerController.DeleteFortificationsFromInventory();
-			}
+			if (GRAD_OTF_Utils.GetPlayerSide(playerId) == side && GRAD_OTF_Utils.GetLivingCharacter(playerId))
+				count++;
+		}
+		
+		return count;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	// SPAWN MARKERS
+	//------------------------------------------------------------------------------------------------
+	
+	//------------------------------------------------------------------------------------------------
+	//! Alternative to clicking on the map (PreviewSpawn/ConfirmSpawn): commanders can place a custom map
+	//! marker with the text "opfor" or "blufor", which spawns their side there at once
+	void OnSynchedMarkerAdded(SCR_MapMarkerBase marker)
+	{
+		if (marker.GetType() != SCR_EMapMarkerType.PLACED_CUSTOM)
+			return; // only custom markers will have marker text that we need
+		
+		string markerText = marker.GetCustomText();
+		markerText.TrimInPlace();
+		markerText.ToLower();
+		if (markerText != "debug" && markerText != "opfor" && markerText != "blufor")
+			return; // we are only interested in these special markers
+		
+		int markerOwnerId = marker.GetMarkerOwnerID();
+		if (markerOwnerId <= 0)
+			return;
+		
+		Print(string.Format("OTF - Spawn marker '%1' placed by player %2", markerText, markerOwnerId), LogLevel.NORMAL);
+		
+		string side = GRAD_OTF_Utils.GetPlayerSide(markerOwnerId);
+		
+		int markerPos[2];
+		marker.GetWorldPos(markerPos);
+		
+		if (markerText == "debug")
+		{
+			DebugMarkerCreated(markerPos, side, markerOwnerId);
+			return;
+		}
+		
+		if (!GRAD_OTF_Utils.IsCommander(markerOwnerId))
+		{
+			NotifyPlayer(markerOwnerId, "Only the company commander of your side can create a spawn marker.");
+			return;
+		}
+		
+		string markerSide = GRAD_OTF_Utils.SIDE_BLUFOR;
+		if (markerText == "opfor")
+			markerSide = GRAD_OTF_Utils.SIDE_OPFOR;
+		
+		if (markerSide != side)
+		{
+			NotifyPlayer(markerOwnerId, "You can only teleport your own faction. Stop trying.");
+			return;
+		}
+		
+		TrySpawnSide(markerOwnerId, side, markerPos);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Start a round alone. Disables the win conditions, so on a dedicated server this is for admins only.
+	protected void DebugMarkerCreated(int markerPos[2], string side, int playerId)
+	{
+		if (RplSession.Mode() == RplMode.Dedicated && !SCR_Global.IsAdmin(playerId))
+		{
+			NotifyPlayer(playerId, "Only admins can start the debug mode.");
+			return;
+		}
+		
+		SpawnOpforBarrel(markerPos);
+		TeleportSideToMapPos(side, markerPos);
+		SetOnTheFlyPhase(EOnTheFlyPhase.GAME);
+		m_bDebug = true; // after the phase change, which resets it
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Commander clicked on the map: show the position to their whole side, nobody is teleported yet
+	void PreviewSpawn(int playerId, int mapPos[2])
+	{
+		if (!Replication.IsServer() || !GRAD_OTF_Utils.IsCommander(playerId))
+			return;
+		
+		string side = GRAD_OTF_Utils.GetPlayerSide(playerId);
+		
+		// silently ignore ordinary map clicks: not this side's turn, or it has already spawned
+		if (!IsSpawnPhaseOf(side) || (side == GRAD_OTF_Utils.SIDE_OPFOR && m_OpforBarrel))
+			return;
+		
+		string error = GetSpawnError(side, mapPos);
+		if (!error.IsEmpty())
+		{
+			NotifyPlayer(playerId, error);
+			return;
+		}
+		
+		if (!m_bHasSpawnPreview)
+			NotifySide(side, "Your commander is choosing a spawn point. Open your map to watch.", playerId);
+		
+		m_bHasSpawnPreview = true;
+		m_aSpawnPreviewPos[0] = mapPos[0];
+		m_aSpawnPreviewPos[1] = mapPos[1];
+		
+		// Sent to the own side only, the enemy must not even receive the position
+		foreach (SCR_PlayerController playerController : GetPlayerControllers())
+		{
+			if (GRAD_OTF_Utils.GetPlayerSide(playerController.GetPlayerId()) == side)
+				playerController.ShowSpawnPreview(mapPos[0], mapPos[1]);
 		}
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	static GRAD_OnTheFlyManager GetInstance()
+	//! Commander confirmed the previewed position
+	void ConfirmSpawn(int playerId)
 	{
-		return s_Instance;
+		if (!Replication.IsServer() || !m_bHasSpawnPreview || !GRAD_OTF_Utils.IsCommander(playerId))
+			return;
+		
+		string side = GRAD_OTF_Utils.GetPlayerSide(playerId);
+		if (!IsSpawnPhaseOf(side))
+			return;
+		
+		int mapPos[2];
+		mapPos[0] = m_aSpawnPreviewPos[0];
+		mapPos[1] = m_aSpawnPreviewPos[1];
+		
+		TrySpawnSide(playerId, side, mapPos);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void ClearSpawnPreview()
+	{
+		if (!m_bHasSpawnPreview)
+			return;
+		
+		m_bHasSpawnPreview = false;
+		
+		foreach (SCR_PlayerController playerController : GetPlayerControllers())
+		{
+			playerController.HideSpawnPreview();
+		}
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected bool IsSpawnPhaseOf(string side)
+	{
+		if (side == GRAD_OTF_Utils.SIDE_OPFOR)
+			return m_iOnTheFlyPhase == EOnTheFlyPhase.OPFOR;
+		
+		if (side == GRAD_OTF_Utils.SIDE_BLUFOR)
+			return m_iOnTheFlyPhase == EOnTheFlyPhase.BLUFOR;
+		
+		return false;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! \return message for the commander why the side can't spawn there, empty if it can
+	protected string GetSpawnError(string side, int mapPos[2])
+	{
+		BaseWorld world = GetGame().GetWorld();
+		vector groundPos = Vector(mapPos[0], world.GetSurfaceY(mapPos[0], mapPos[1]), mapPos[1]);
+		if (ChimeraWorldUtils.TryGetWaterSurfaceSimple(world, groundPos))
+			return "You can't spawn in the water.";
+		
+		if (side == GRAD_OTF_Utils.SIDE_BLUFOR && IsBluforSpawnTooClose(mapPos))
+			return string.Format("You need to be at least %1m away from the enemy to spawn.", m_iBluforSpawnDistance);
+		
+		return string.Empty;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void TrySpawnSide(int commanderId, string side, int mapPos[2])
+	{
+		if (!IsSpawnPhaseOf(side))
+		{
+			NotifyPlayer(commanderId, "You can't choose your spawn point in this phase.");
+			return;
+		}
+		
+		string error = GetSpawnError(side, mapPos);
+		if (!error.IsEmpty())
+		{
+			NotifyPlayer(commanderId, error);
+			return;
+		}
+		
+		ClearSpawnPreview();
+		
+		if (side == GRAD_OTF_Utils.SIDE_OPFOR)
+		{
+			// The phase ends with the action on the barrel, see FinishOpforPhase
+			SpawnOpforBarrel(mapPos);
+			TeleportSideToMapPos(side, mapPos);
+			return;
+		}
+		
+		SpawnBluforFlag(mapPos);
+		TeleportSideToMapPos(side, mapPos);
+		SetOnTheFlyPhase(EOnTheFlyPhase.GAME);
+		
+		NotifySide(GRAD_OTF_Utils.SIDE_OPFOR, "BLUFOR was teleported. The Battle begins.");
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected bool IsBluforSpawnTooClose(int mapPos[2])
+	{
+		if (!m_OpforBarrel)
+			return false;
+		
+		// the barrel can be carried around, so measure from where it is now
+		vector barrelPos = m_OpforBarrel.GetOrigin();
+		barrelPos[1] = 0;
+		vector spawnPos = Vector(mapPos[0], 0, mapPos[1]);
+		
+		return vector.Distance(barrelPos, spawnPos) < m_iBluforSpawnDistance;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void TeleportSideToMapPos(string side, int mapPos[2])
+	{
+		array<int> playerIds = {};
+		GetGame().GetPlayerManager().GetPlayers(playerIds);
+		
+		foreach (int playerId : playerIds)
+		{
+			if (GRAD_OTF_Utils.GetPlayerSide(playerId) != side || !GRAD_OTF_Utils.GetLivingCharacter(playerId))
+				continue;
+			
+			SCR_PlayerController playerController = GRAD_OTF_Utils.GetPlayerController(playerId);
+			if (!playerController)
+				continue;
+			
+			Print(string.Format("OTF - Teleporting player %1 (%2) to %3", playerId, side, mapPos), LogLevel.NORMAL);
+			playerController.TeleportPlayerToMapPos(playerId, mapPos);
+		}
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	// NOTIFICATIONS
+	//------------------------------------------------------------------------------------------------
+	
+	//------------------------------------------------------------------------------------------------
+	protected array<SCR_PlayerController> GetPlayerControllers()
+	{
+		array<int> playerIds = {};
+		GetGame().GetPlayerManager().GetPlayers(playerIds);
+		
+		array<SCR_PlayerController> controllers = {};
+		foreach (int playerId : playerIds)
+		{
+			SCR_PlayerController playerController = GRAD_OTF_Utils.GetPlayerController(playerId);
+			if (playerController)
+				controllers.Insert(playerController);
+		}
+		
+		return controllers;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void NotifyPlayer(int playerId, string message)
+	{
+		// "[Title] text" sets the title of the lobby's hint card
+		COA_RplBroadcastManager broadcastManager = COA_RplBroadcastManager.GetInstance();
+		if (broadcastManager)
+			broadcastManager.SendHint(string.Format("[%1] %2", HINT_TITLE, message), playerId);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void NotifySide(string side, string message, int exceptPlayerId = -1)
+	{
+		array<int> playerIds = {};
+		GetGame().GetPlayerManager().GetPlayers(playerIds);
+		
+		foreach (int playerId : playerIds)
+		{
+			if (playerId != exceptPlayerId && GRAD_OTF_Utils.GetPlayerSide(playerId) == side)
+				NotifyPlayer(playerId, message);
+		}
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void NotifyAllOnPhaseChange(int phase)
+	{
+		string message = string.Format("New phase '%1' entered.", SCR_Enum.GetEnumName(EOnTheFlyPhase, phase));
+		
+		foreach (SCR_PlayerController playerController : GetPlayerControllers())
+		{
+			playerController.ShowOverlay(message, m_iNotificationDuration);
+		}
+		
+		NotifyCommanderToSpawn();
+		
+		// 1 sec after the overlay is closed
+		GetGame().GetCallqueue().CallLater(ShowPhaseClockToAll, (m_iNotificationDuration + 1) * 1000, false);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void NotifyCommanderToSpawn()
+	{
+		array<int> playerIds = {};
+		GetGame().GetPlayerManager().GetPlayers(playerIds);
+		
+		foreach (int playerId : playerIds)
+		{
+			if (GRAD_OTF_Utils.IsCommander(playerId) && IsSpawnPhaseOf(GRAD_OTF_Utils.GetPlayerSide(playerId)))
+				NotifyPlayer(playerId, "Open your map and click on a position. Your team sees your choice. Confirm it with ENTER (gamepad: Y).");
+		}
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected bool IsSetupPhase()
+	{
+		return m_iOnTheFlyPhase == EOnTheFlyPhase.OPFOR || m_iOnTheFlyPhase == EOnTheFlyPhase.BLUFOR;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Countdown in the setup phases. In the GAME phase the lobby shows the remaining time.
+	protected void ShowPhaseClockToAll()
+	{
+		if (!IsSetupPhase())
+			return;
+		
+		foreach (SCR_PlayerController playerController : GetPlayerControllers())
+		{
+			playerController.ShowCountdown(SETUP_PHASE_COUNTDOWN);
+		}
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	// JOIN IN PROGRESS
+	//------------------------------------------------------------------------------------------------
+	
+	//------------------------------------------------------------------------------------------------
+	//! Server: where somebody who joins this side now has to spawn
+	//! \return false as long as the side hasn't spawned, they are teleported with everybody else then
+	bool GetLateJoinPosition(string side, out vector position)
+	{
+		vector center = vector.Zero;
+		if (side == GRAD_OTF_Utils.SIDE_OPFOR)
+			center = m_vOpforSpawnPos;
+		else if (side == GRAD_OTF_Utils.SIDE_BLUFOR)
+			center = m_vBluforSpawnPos;
+		
+		if (center == vector.Zero)
+			return false;
+		
+		if (!SCR_WorldTools.FindEmptyTerrainPosition(position, center, LATE_JOIN_RADIUS))
+			position = center;
+		
+		return true;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Server: a player got their character or became a spectator. Give them what the others were sent before.
+	void SendRoundStateToPlayer(int playerId)
+	{
+		SCR_PlayerController playerController = GRAD_OTF_Utils.GetPlayerController(playerId);
+		if (!playerController || m_iOnTheFlyPhase == EOnTheFlyPhase.GAMEMASTER || m_iOnTheFlyPhase == EOnTheFlyPhase.GAMEOVER)
+			return;
+		
+		if (m_vNoSpawnZonePos != vector.Zero)
+			ShowNoSpawnZone(playerController);
+		
+		if (!IsSetupPhase())
+			return;
+		
+		// otherwise ShowPhaseClockToAll is still to come
+		int elapsed = GetPhaseElapsedSeconds();
+		if (elapsed > m_iNotificationDuration + 1 && elapsed < SETUP_PHASE_COUNTDOWN)
+			playerController.ShowCountdown(SETUP_PHASE_COUNTDOWN - elapsed);
+		
+		if (!IsSpawnPhaseOf(GRAD_OTF_Utils.GetPlayerSide(playerId)))
+			return;
+		
+		if (m_bHasSpawnPreview)
+			playerController.ShowSpawnPreview(m_aSpawnPreviewPos[0], m_aSpawnPreviewPos[1]);
+		
+		if (GRAD_OTF_Utils.IsCommander(playerId))
+			NotifyCommanderToSpawn();
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void ClearHudOfAll()
+	{
+		foreach (SCR_PlayerController playerController : GetPlayerControllers())
+		{
+			playerController.ClearOnTheFlyHud();
+		}
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	// BARREL, FLAG AND MARKERS
+	//------------------------------------------------------------------------------------------------
+	
+	//------------------------------------------------------------------------------------------------
+	//! Synchronized marker, visible to everybody
+	protected void AddBarrelMarker()
+	{
+		if (!m_OpforBarrel)
+			return;
+		
+		SCR_MapMarkerManagerComponent markerManager = SCR_MapMarkerManagerComponent.GetInstance();
+		if (!markerManager)
+			return;
+		
+		vector barrelPos = m_OpforBarrel.GetOrigin();
+		
+		SCR_MapMarkerBase barrelMarker = new SCR_MapMarkerBase();
+		barrelMarker.SetType(SCR_EMapMarkerType.PLACED_CUSTOM);
+		barrelMarker.SetWorldPos(barrelPos[0], barrelPos[2]);
+		barrelMarker.SetCustomText("barrel");
+		barrelMarker.SetColorEntry(4); // should be red
+		barrelMarker.SetIconEntry(11); // should be flag
+		
+		markerManager.InsertStaticMarker(barrelMarker, false, true);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void AddBarrelSpawnRadiusMarkerToAllPlayers()
+	{
+		if (!m_OpforBarrel)
+			return;
+		
+		m_vNoSpawnZonePos = m_OpforBarrel.GetOrigin();
+		
+		foreach (SCR_PlayerController playerController : GetPlayerControllers())
+		{
+			ShowNoSpawnZone(playerController);
+		}
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void ShowNoSpawnZone(notnull SCR_PlayerController playerController)
+	{
+		playerController.AddCircleMarker(m_vNoSpawnZonePos[0] - m_iBluforSpawnDistance, m_vNoSpawnZonePos[2] + m_iBluforSpawnDistance, m_vNoSpawnZonePos[0] + m_iBluforSpawnDistance, m_vNoSpawnZonePos[2] + m_iBluforSpawnDistance);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected IEntity SpawnPrefabAtMapPos(ResourceName prefab, int mapPos[2])
+	{
+		Resource resource = Resource.Load(prefab);
+		if (!resource.IsValid())
+		{
+			Print(string.Format("OTF - Can't load %1", prefab), LogLevel.ERROR);
+			return null;
+		}
+		
+		EntitySpawnParams params = new EntitySpawnParams();
+		params.TransformMode = ETransformMode.WORLD;
+		params.Transform[3] = MapPosToWorldPos(mapPos);
+		
+		return GetGame().SpawnEntityPrefab(resource, GetGame().GetWorld(), params);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void SpawnOpforBarrel(int mapPos[2])
+	{
+		// the commander may choose again as long as the OPFOR phase is running
+		if (m_OpforBarrel)
+			RplComponent.DeleteRplEntity(m_OpforBarrel, false);
+		
+		m_vOpforSpawnPos = MapPosToWorldPos(mapPos);
+		m_OpforBarrel = SpawnPrefabAtMapPos("{832EFDAE1C4B9B65}Prefabs/GRAD_OTF_Opfor_Barrel.et", mapPos);
+		
+		Print(string.Format("OTF - OPFOR barrel spawned: %1", m_OpforBarrel), LogLevel.NORMAL);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void SpawnBluforFlag(int mapPos[2])
+	{
+		if (m_BluforFlag)
+			RplComponent.DeleteRplEntity(m_BluforFlag, false);
+		
+		if (m_BluforVehicleSpawn)
+			RplComponent.DeleteRplEntity(m_BluforVehicleSpawn, false);
+		
+		m_vBluforSpawnPos = MapPosToWorldPos(mapPos);
+		m_BluforFlag = SpawnPrefabAtMapPos("{D698B2A4491AAC4C}Prefabs/GRAD_OTF_Blufor_Flag.et", mapPos);
+		
+		// the traffic cone for the vehicle spawn stands next to the flag
+		int vehicleSpawnPos[2];
+		vehicleSpawnPos[0] = mapPos[0] + 1;
+		vehicleSpawnPos[1] = mapPos[1] + 1;
+		m_BluforVehicleSpawn = SpawnPrefabAtMapPos("{544543D51890CFF6}Prefabs/GRAD_OTF_Blufor_VehicleSpawn.et", vehicleSpawnPos);
+		
+		Print(string.Format("OTF - BLUFOR flag spawned: %1", m_BluforFlag), LogLevel.NORMAL);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Server only: the traffic cone around which bought vehicles spawn
+	IEntity GetBluforVehicleSpawn()
+	{
+		return m_BluforVehicleSpawn;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Works on server and clients
+	vector MapPosToWorldPos(int mapPos[2])
+	{
+		vector start = Vector(mapPos[0], m_iTracingDistance / 2, mapPos[1]); // start tracing in half tracing distance height
+		
+		TraceParam trace = new TraceParam();
+		trace.Start = start;
+		trace.End = start - Vector(0, m_iTracingDistance, 0);
+		trace.Flags = TraceFlags.WORLD | TraceFlags.OCEAN | TraceFlags.ENTS;
+		trace.LayerMask = TRACE_LAYER_CAMERA;
+		
+		float traceDis = GetGame().GetWorld().TraceMove(trace, null);
+		
+		return start - Vector(0, m_iTracingDistance * traceDis, 0);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void DeleteFortificationsFromOpforInventories()
+	{
+		array<int> playerIds = {};
+		GetGame().GetPlayerManager().GetPlayers(playerIds);
+		
+		foreach (int playerId : playerIds)
+		{
+			if (GRAD_OTF_Utils.GetPlayerSide(playerId) != GRAD_OTF_Utils.SIDE_OPFOR)
+				continue;
+			
+			SCR_PlayerController playerController = GRAD_OTF_Utils.GetPlayerController(playerId);
+			if (playerController)
+				playerController.DeleteFortificationsFromInventory();
+		}
 	}
 	
 	//------------------------------------------------------------------------------------------------
@@ -888,9 +936,14 @@ class GRAD_OnTheFlyManager : GenericEntity
 		}
 
 		s_Instance = this;
-
-		// rest of the init code
 		
 		SetEventMask(EntityEvent.INIT);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	void ~GRAD_OnTheFlyManager()
+	{
+		if (s_Instance == this)
+			s_Instance = null;
 	}
 }

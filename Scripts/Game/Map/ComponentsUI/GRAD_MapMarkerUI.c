@@ -19,14 +19,26 @@ class MapCircle
 		if (!mapFrame)
 			return;
 		
+		RemoveCircle();
+		
 		m_wCircle = GetGame().GetWorkspace().CreateWidgets("{4B995CEAA55BBECC}UI/Layouts/Map/MapDrawCircle.layout", mapFrame);
 		m_wCircleImage = ImageWidget.Cast(m_wCircle.FindAnyWidget("DrawCircleImage"));
 	}
 	
 	//------------------------------------------------------------------------------------------------
+	void RemoveCircle()
+	{
+		if (m_wCircle)
+			m_wCircle.RemoveFromHierarchy();
+		
+		m_wCircle = null;
+		m_wCircleImage = null;
+	}
+	
+	//------------------------------------------------------------------------------------------------
 	void UpdateCircle()
 	{	
-		if (!m_wCircle)	// can happen due to callater used for update
+		if (!m_wCircle || !m_wCircleImage)	// can happen due to callater used for update
 			return;
 				
 		int screenX, screenY, endX, endY;
@@ -90,14 +102,17 @@ class GRAD_MapMarkerUI
 	//------------------------------------------------------------------------------------------------
 	void OnMapOpen(MapConfiguration config)
 	{
-		m_wDrawingContainer = FrameWidget.Cast(config.RootWidgetRef.FindAnyWidget(SCR_MapConstants.DRAWING_CONTAINER_WIDGET_NAME));
+		m_MapEntity = SCR_MapEntity.GetMapInstance();
+		if (!m_MapEntity || !config.RootWidgetRef)
+			return;
+		
+		m_wDrawingContainer = config.RootWidgetRef.FindAnyWidget(SCR_MapConstants.DRAWING_CONTAINER_WIDGET_NAME);
 		
 		foreach (MapCircle circle: m_aCircles)
 		{
-			circle.CreateCircle(m_wDrawingContainer);
-			GetGame().GetCallqueue().CallLater(circle.UpdateCircle, 0, false);
+			ShowCircle(circle);
 		}
-						
+		
 		m_MapEntity.GetOnMapPan().Insert(OnMapPan);		// pan for scaling
 		m_MapEntity.GetOnMapPanEnd().Insert(OnMapPanEnd);
 	}
@@ -105,6 +120,11 @@ class GRAD_MapMarkerUI
 	//------------------------------------------------------------------------------------------------
 	void OnMapClose(MapConfiguration config)
 	{
+		m_wDrawingContainer = null;
+		
+		if (!m_MapEntity)
+			return;
+		
 		m_MapEntity.GetOnMapPan().Remove(OnMapPan);
 		m_MapEntity.GetOnMapPanEnd().Remove(OnMapPanEnd);
 	}
@@ -114,6 +134,27 @@ class GRAD_MapMarkerUI
 	{
 		SCR_MapEntity.GetOnMapOpen().Insert(OnMapOpen);
 		SCR_MapEntity.GetOnMapClose().Insert(OnMapClose);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	void Cleanup()
+	{
+		SCR_MapEntity.GetOnMapOpen().Remove(OnMapOpen);
+		SCR_MapEntity.GetOnMapClose().Remove(OnMapClose);
+		
+		OnMapClose(null);
+		ClearCircles();
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void ShowCircle(MapCircle circle)
+	{
+		if (!m_wDrawingContainer)
+			return;
+		
+		circle.m_MapEntity = m_MapEntity;
+		circle.CreateCircle(m_wDrawingContainer);
+		GetGame().GetCallqueue().CallLater(circle.UpdateCircle, 0, false);
 	}
 
 	//------------------------------------------------------------------------------------------------
@@ -129,24 +170,18 @@ class GRAD_MapMarkerUI
 		m_aCircles.Insert(circle);
 		
 		// directly display the circle if the map is already open
-		SCR_PlayerController pc = SCR_PlayerController.Cast(GetGame().GetPlayerController());
-		if (!pc) return;
-		
-		SCR_ChimeraCharacter ch = SCR_ChimeraCharacter.Cast(pc.GetControlledEntity());
-		if (!ch) return;
-		
-		SCR_GadgetManagerComponent gadgetManager = SCR_GadgetManagerComponent.Cast(ch.FindComponent(SCR_GadgetManagerComponent));
-		if (!gadgetManager) return;
-		
-		if (!gadgetManager.GetGadgetByType(EGadgetType.MAP)) return;
-		
-		SCR_MapEntity mapEntity = SCR_MapEntity.Cast(gadgetManager.GetGadgetByType(EGadgetType.MAP));
-		
-		if (mapEntity.IsOpen())
+		ShowCircle(circle);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	void ClearCircles()
+	{
+		foreach (MapCircle circle: m_aCircles)
 		{
-			circle.CreateCircle(m_wDrawingContainer);
-			GetGame().GetCallqueue().CallLater(circle.UpdateCircle, 0, false);
+			circle.RemoveCircle();
 		}
+		
+		m_aCircles.Clear();
 	}
 	
 	//------------------------------------------------------------------------------------------------
@@ -154,4 +189,4 @@ class GRAD_MapMarkerUI
 	{
 		m_MapEntity = SCR_MapEntity.GetMapInstance();
 	}
-};
+}

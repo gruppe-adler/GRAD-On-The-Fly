@@ -7,125 +7,224 @@ modded class SCR_PlayerController : PlayerController
 	[Attribute(defvalue: "{B764E0A789AF2F5F}UI/OTF/OTF_CountdownTimer.layout")]
 	protected ResourceName m_sCountdownTimer;
 	
-	protected ref Widget m_wOverlayDisplay;
-	protected ref Widget m_wCountdownDisplay;
-	protected ref Widget m_wTimerDisplay;
+	protected static const string OTF_ACTION_CONFIRM_SPAWN = "GRAD_OTF_ConfirmSpawn";
 	
-	protected bool m_bCoutdownRunning = false;
-	protected bool m_bTimerRunning = false;
+	protected Widget m_wOverlayDisplay;
+	protected Widget m_wClockDisplay;
 	
-	protected int m_iCountdownDuration = 0;
-	protected int m_iTimerDuration = 0;
+	protected int m_iCountdownDuration;
 	
 	protected ref GRAD_MapMarkerUI m_MapMarkerUI;
+	protected ref SCR_MapMarkerBase m_SpawnPreviewMarker;
 	
 	//------------------------------------------------------------------------------------------------
 	override void EOnInit(IEntity owner)
 	{
 		super.EOnInit(owner);
 		
-		InitMapMarkerUI();
-    }
+		if (System.IsConsoleApp() || m_MapMarkerUI)
+			return;
+		
+		m_MapMarkerUI = new GRAD_MapMarkerUI();
+		m_MapMarkerUI.Init();
+		
+		SCR_MapEntity.GetOnSelection().Insert(OnMapClicked);
+		GetGame().GetInputManager().AddActionListener(OTF_ACTION_CONFIRM_SPAWN, EActionTrigger.DOWN, OnConfirmSpawnInput);
+	}
 	
 	//------------------------------------------------------------------------------------------------
-	void InitMapMarkerUI()
+	void ~SCR_PlayerController()
 	{
-		if (!m_MapMarkerUI)
+		if (m_MapMarkerUI)
+			m_MapMarkerUI.Cleanup();
+		
+		SCR_MapEntity.GetOnSelection().Remove(OnMapClicked);
+		
+		if (!GetGame())
+			return;
+		
+		if (GetGame().GetInputManager())
+			GetGame().GetInputManager().RemoveActionListener(OTF_ACTION_CONFIRM_SPAWN, EActionTrigger.DOWN, OnConfirmSpawnInput);
+		
+		if (GetGame().GetCallqueue())
 		{
-			m_MapMarkerUI = new GRAD_MapMarkerUI();
-			m_MapMarkerUI.Init();
+			GetGame().GetCallqueue().Remove(RemoveOverlay);
+			GetGame().GetCallqueue().Remove(UpdateCountdown);
 		}
 	}
 	
-	//------------------------------------------------------------------------------------------------	
-	void DeleteFortificationsFromInventory()
+	//------------------------------------------------------------------------------------------------
+	// CHOOSING THE SPAWN POINT
+	//------------------------------------------------------------------------------------------------
+	
+	//------------------------------------------------------------------------------------------------
+	//! Whether this is the local player and they are the commander of the side that has to spawn now
+	protected bool IsChoosingSpawn()
 	{
-		Rpc(RpcDo_Owner_DeleteFortificationsFromInventory);
-	}
+		// a listen server has the controllers of all players
+		if (GetGame().GetPlayerController() != this)
+			return false;
 		
+		int playerId = GetPlayerId();
+		if (!GRAD_OTF_Utils.IsCommander(playerId))
+			return false;
+		
+		string side = GRAD_OTF_Utils.GetPlayerSide(playerId);
+		EOnTheFlyPhase phase = GRAD_OTF_Utils.GetPhase();
+		
+		return (phase == EOnTheFlyPhase.OPFOR && side == GRAD_OTF_Utils.SIDE_OPFOR)
+			|| (phase == EOnTheFlyPhase.BLUFOR && side == GRAD_OTF_Utils.SIDE_BLUFOR);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void OnMapClicked(vector screenPos)
+	{
+		SCR_MapEntity mapEntity = SCR_MapEntity.GetMapInstance();
+		if (!mapEntity || !IsChoosingSpawn())
+			return;
+		
+		float worldX, worldZ;
+		mapEntity.ScreenToWorld(screenPos[0], screenPos[2], worldX, worldZ);
+		
+		int mapX = worldX;
+		int mapZ = worldZ;
+		Rpc(RpcAsk_PreviewSpawn, mapX, mapZ);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void OnConfirmSpawnInput(float value, EActionTrigger reason)
+	{
+		// only what is visible on the open map can be confirmed
+		SCR_MapEntity mapEntity = SCR_MapEntity.GetMapInstance();
+		if (!mapEntity || !mapEntity.IsOpen() || !m_SpawnPreviewMarker || !IsChoosingSpawn())
+			return;
+		
+		// Enter also finishes typing, e.g. the text of a map marker
+		Widget focused = GetGame().GetWorkspace().GetFocusedWidget();
+		if (EditBoxWidget.Cast(focused) || MultilineEditBoxWidget.Cast(focused))
+			return;
+		
+		Rpc(RpcAsk_ConfirmSpawn);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	[RplRpc(RplChannel.Reliable, RplRcver.Server)]
+	protected void RpcAsk_PreviewSpawn(int mapX, int mapZ)
+	{
+		GRAD_OnTheFlyManager otfManager = GRAD_OnTheFlyManager.GetInstance();
+		if (!otfManager)
+			return;
+		
+		int mapPos[2];
+		mapPos[0] = mapX;
+		mapPos[1] = mapZ;
+		otfManager.PreviewSpawn(GetPlayerId(), mapPos);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	[RplRpc(RplChannel.Reliable, RplRcver.Server)]
+	protected void RpcAsk_ConfirmSpawn()
+	{
+		GRAD_OnTheFlyManager otfManager = GRAD_OnTheFlyManager.GetInstance();
+		if (otfManager)
+			otfManager.ConfirmSpawn(GetPlayerId());
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Show (or move) the spawn point the commander of this player is considering
+	void ShowSpawnPreview(int mapX, int mapZ)
+	{
+		Rpc(RpcDo_Owner_ShowSpawnPreview, mapX, mapZ);
+	}
+	
 	//------------------------------------------------------------------------------------------------
 	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
-	protected void RpcDo_Owner_DeleteFortificationsFromInventory()
+	protected void RpcDo_Owner_ShowSpawnPreview(int mapX, int mapZ)
 	{
-		// executed locally on players PS_VirtualMachine
-
+		RemoveSpawnPreviewMarker();
+		
+		SCR_MapMarkerManagerComponent markerManager = SCR_MapMarkerManagerComponent.GetInstance();
+		if (!markerManager)
+			return;
+		
+		m_SpawnPreviewMarker = new SCR_MapMarkerBase();
+		m_SpawnPreviewMarker.SetType(SCR_EMapMarkerType.PLACED_CUSTOM);
+		m_SpawnPreviewMarker.SetWorldPos(mapX, mapZ);
+		m_SpawnPreviewMarker.SetCustomText("Commander: spawn here?");
+		m_SpawnPreviewMarker.SetColorEntry(4);
+		m_SpawnPreviewMarker.SetIconEntry(11);
+		
+		markerManager.InsertStaticMarker(m_SpawnPreviewMarker, true);
+		
+		SCR_UISoundEntity.SoundEvent(SCR_SoundEvent.SOUND_MAP_CLICK_POINT_ON);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	void HideSpawnPreview()
+	{
+		Rpc(RpcDo_Owner_HideSpawnPreview);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
+	protected void RpcDo_Owner_HideSpawnPreview()
+	{
+		RemoveSpawnPreviewMarker();
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void RemoveSpawnPreviewMarker()
+	{
+		if (!m_SpawnPreviewMarker)
+			return;
+		
+		SCR_MapMarkerManagerComponent markerManager = SCR_MapMarkerManagerComponent.GetInstance();
+		
+		// the player may have deleted it from their map already
+		if (markerManager && markerManager.GetStaticMarkers().Contains(m_SpawnPreviewMarker))
+			markerManager.RemoveStaticMarker(m_SpawnPreviewMarker);
+		
+		m_SpawnPreviewMarker = null;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	// INVENTORY
+	//------------------------------------------------------------------------------------------------
+	
+	//------------------------------------------------------------------------------------------------
+	//! Server only
+	void DeleteFortificationsFromInventory()
+	{
 		IEntity entity = GetControlledEntity();
+		if (!entity)
+			return;
 		
 		SCR_InventoryStorageManagerComponent inventoryStorageManager = SCR_InventoryStorageManagerComponent.Cast(entity.FindComponent(SCR_InventoryStorageManagerComponent));
+		if (!inventoryStorageManager)
+			return;
 		
 		array<IEntity> items = {};
 		inventoryStorageManager.GetItems(items);
 		
-		int count = 0;
-		foreach(IEntity item : items)
+		int count;
+		foreach (IEntity item : items)
 		{
-			// fortification items are identified by having the placementOverrideComponent
-			// strictly this would also be true for the barrel and for the traffic cone
-			GRAD_PlacementOverrideComponent placementOverrideComponent = GRAD_PlacementOverrideComponent.Cast(item.FindComponent(GRAD_PlacementOverrideComponent));
-			if (placementOverrideComponent)
-			{
-				delete item;
-				count++;
-			}
+			// Fortification items are identified by the GRAD_PlacementOverrideComponent. The barrel has one
+			// as well, but must never disappear.
+			if (!item || !item.FindComponent(GRAD_PlacementOverrideComponent) || item.FindComponent(GRAD_BarrelSmokeComponent))
+				continue;
+			
+			RplComponent.DeleteRplEntity(item, false);
+			count++;
 		}
 		
-		Print(string.Format("OTF - %1 fortification items deleted from inventory", count), LogLevel.NORMAL);
+		if (count > 0)
+			Print(string.Format("OTF - %1 fortification items deleted from the inventory of player %2", count, GetPlayerId()), LogLevel.NORMAL);
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	void InsertMarker(SCR_MapMarkerBase marker)
-	{
-		Rpc(RpcDo_Owner_InsertMarker, marker);
-	}
-	
+	// MAP
 	//------------------------------------------------------------------------------------------------
-	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
-	protected void RpcDo_Owner_InsertMarker(SCR_MapMarkerBase marker)
-	{
-		// executed locally on players PS_VirtualMachine
-
-		SetMarker(marker);
-	}
-
-	//------------------------------------------------------------------------------------------------
-	protected void SetMarker(SCR_MapMarkerBase marker)
-	{
-		SCR_MapMarkerManagerComponent mapMarkerManager = SCR_MapMarkerManagerComponent.Cast(GetGame().GetGameMode().FindComponent(SCR_MapMarkerManagerComponent));
-		
-		SCR_MapMarkerBase newMarker = new SCR_MapMarkerBase();
-		newMarker.SetType(marker.GetType());
-		int worldPos[2];
-		marker.GetWorldPos(worldPos);
-		newMarker.SetWorldPos(worldPos[0], worldPos[1]);
-		newMarker.SetMarkerConfigID(marker.GetMarkerConfigID());
-		newMarker.SetCustomText(marker.GetCustomText());
-		newMarker.SetColorEntry(marker.GetColorEntry());
-		newMarker.SetIconEntry(marker.GetIconEntry());
-		
-		mapMarkerManager.InsertStaticMarker(newMarker, true);
-	}
-		
-	//------------------------------------------------------------------------------------------------
-	void ToggleMap(bool open)
-	{
-		SCR_PlayerController pc = SCR_PlayerController.Cast(GetGame().GetPlayerController());
-		if (!pc) return;
-		
-		SCR_ChimeraCharacter ch = SCR_ChimeraCharacter.Cast(pc.GetControlledEntity());
-		if (!ch) return;
-		
-		SCR_GadgetManagerComponent gadgetManager = SCR_GadgetManagerComponent.Cast(ch.FindComponent(SCR_GadgetManagerComponent));
-		if (!gadgetManager) return;
-		
-		if (!gadgetManager.GetGadgetByType(EGadgetType.MAP)) return;
-		
-		IEntity mapEntity = gadgetManager.GetGadgetByType(EGadgetType.MAP);
-		
-		if (open)
-			gadgetManager.SetGadgetMode(mapEntity, EGadgetMode.IN_HAND, true);
-		else
-			gadgetManager.SetGadgetMode(mapEntity, EGadgetMode.IN_SLOT, false);
-	}
 
 	//------------------------------------------------------------------------------------------------
 	void AddCircleMarker(float startX, float startY, float endX, float endY)
@@ -137,23 +236,17 @@ modded class SCR_PlayerController : PlayerController
 	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
 	protected void RpcDo_Owner_AddCircleMarker(float startX, float startY, float endX, float endY)
 	{
+		if (!m_MapMarkerUI)
+			return;
+		
+		// there is only one no-spawn zone, a new round replaces it
+		m_MapMarkerUI.ClearCircles();
 		m_MapMarkerUI.AddCircle(startX, startY, endX, endY);
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	void ShowHint(string message, string title, int duration, bool isSilent)
-	{
-		Rpc(RpcDo_Owner_ShowHint, message, title, duration, isSilent);
-	}
-	
+	// OVERLAY AND COUNTDOWN
 	//------------------------------------------------------------------------------------------------
-	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
-	protected void RpcDo_Owner_ShowHint(string message, string title, int duration, bool isSilent)
-	{
-		// executed locally on players machine
-		
-		SCR_HintManagerComponent.GetInstance().ShowCustomHint(message, title, duration, isSilent);
-	}
 	
 	//------------------------------------------------------------------------------------------------
 	void ShowOverlay(string message, int duration)
@@ -165,38 +258,22 @@ modded class SCR_PlayerController : PlayerController
 	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
 	protected void RpcDo_Owner_ShowOverlay(string message, int duration)
 	{
-		// executed locally on players machine
-		
-		// Disable countdown/timer if new overlay will be displayed
-		m_bCoutdownRunning = false;
-		m_bTimerRunning = false;
-		
-		// Remove previously displays
 		RemoveOverlay();
-		RemoveCountdown();
-		RemoveTimer();
+		RemoveClock();
 		
 		m_wOverlayDisplay = GetGame().GetWorkspace().CreateWidgets(m_sOverlay);
+		if (!m_wOverlayDisplay)
+			return;
 		
 		TextWidget textWidget = TextWidget.Cast(m_wOverlayDisplay.FindAnyWidget("Text0"));
-		
 		if (textWidget)
 			textWidget.SetText(message);
 		
 		SCR_UISoundEntity.SoundEvent(SCR_SoundEvent.TASK_CREATED);
 		
-		GetGame().GetCallqueue().CallLater(RemoveOverlay, duration * 1000, false); // x sec later
+		GetGame().GetCallqueue().CallLater(RemoveOverlay, duration * 1000, false);
 	}
 	
-	//------------------------------------------------------------------------------------------------
-	protected void RemoveOverlay()
-	{
-		if (m_wOverlayDisplay)
-		{
-			delete m_wOverlayDisplay;
-		}	
-	}
-
 	//------------------------------------------------------------------------------------------------
 	void ShowCountdown(int duration)
 	{
@@ -207,194 +284,99 @@ modded class SCR_PlayerController : PlayerController
 	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
 	protected void RpcDo_Owner_ShowCountdown(int duration)
 	{
-		// executed locally on players machine
-
-		// Disable countdown/timer if new overlay will be displayed
-		m_bCoutdownRunning = false;
-		m_bTimerRunning = false;
-		
-		// Remove previously displays
 		RemoveOverlay();
-		RemoveCountdown();
-		RemoveTimer();
-		
-		m_wCountdownDisplay = GetGame().GetWorkspace().CreateWidgets(m_sCountdownTimer);
-		
-		m_bCoutdownRunning = true;
+		CreateClock();
 		
 		m_iCountdownDuration = duration;
-		
 		UpdateCountdown();
+		GetGame().GetCallqueue().CallLater(UpdateCountdown, 1000, true);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Remove overlay and clock, e.g. for the replay
+	void ClearOnTheFlyHud()
+	{
+		Rpc(RpcDo_Owner_ClearOnTheFlyHud);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
+	protected void RpcDo_Owner_ClearOnTheFlyHud()
+	{
+		RemoveOverlay();
+		RemoveClock();
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void RemoveOverlay()
+	{
+		GetGame().GetCallqueue().Remove(RemoveOverlay);
 		
-		// kill every previously running process
+		if (m_wOverlayDisplay)
+			m_wOverlayDisplay.RemoveFromHierarchy();
+		
+		m_wOverlayDisplay = null;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void CreateClock()
+	{
+		RemoveClock();
+		m_wClockDisplay = GetGame().GetWorkspace().CreateWidgets(m_sCountdownTimer);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	protected void RemoveClock()
+	{
 		GetGame().GetCallqueue().Remove(UpdateCountdown);
-		GetGame().GetCallqueue().Remove(UpdateTimer);
 		
-		GetGame().GetCallqueue().CallLater(UpdateCountdown, 1000, true); // every second
+		if (m_wClockDisplay)
+			m_wClockDisplay.RemoveFromHierarchy();
+		
+		m_wClockDisplay = null;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! \return the text widget of the clock, null if there is none
+	protected TextWidget SetClock(int totalSeconds)
+	{
+		if (!m_wClockDisplay)
+			return null;
+		
+		TextWidget textWidget = TextWidget.Cast(m_wClockDisplay.FindAnyWidget("Text0"));
+		if (!textWidget)
+			return null;
+		
+		int minutes = totalSeconds / 60;
+		int seconds = totalSeconds - (minutes * 60);
+		textWidget.SetText(string.Format("%1:%2", minutes.ToString(2), seconds.ToString(2)));
+		
+		return textWidget;
 	}
 	
 	//------------------------------------------------------------------------------------------------
 	protected void UpdateCountdown()
 	{
-		if (!m_bCoutdownRunning)
+		TextWidget textWidget = SetClock(m_iCountdownDuration);
+		
+		if (m_iCountdownDuration > 0)
 		{
-			GetGame().GetCallqueue().Remove(UpdateCountdown);
-			return;
-		}
-		
-		int minutes = m_iCountdownDuration / 60;
-		int seconds = m_iCountdownDuration - (minutes * 60);
-		
-		string minutesStr;
-		string secondsStr;
-
-		if (minutes < 10)
-			minutesStr = string.Format("0%1", minutes);
-		else
-			minutesStr = string.Format("%1", minutes);
-		
-		if (seconds < 10)
-			secondsStr = string.Format("0%1", seconds);
-		else
-			secondsStr = string.Format("%1", seconds);
-		
-		if (!m_wCountdownDisplay)
-			return;
-		
-		TextWidget textWidget = TextWidget.Cast(m_wCountdownDisplay.FindAnyWidget("Text0"));
-		
-		if (textWidget)
-			textWidget.SetText(string.Format("%1:%2", minutesStr, secondsStr));
-		
-		if (m_iCountdownDuration == 0)
-		{
-			GetGame().GetCallqueue().Remove(UpdateCountdown);
-			
-			m_bCoutdownRunning = false;
-			
-			if (textWidget)
-			{
-				textWidget.SetColor(new Color(1.0, 0.0, 0.0, 1.0));
-				SCR_UISoundEntity.SoundEvent(SCR_SoundEvent.SOUND_SIREN);
-			}
-		}
-		else
 			m_iCountdownDuration--;
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	protected void RemoveCountdown()
-	{
-		if (m_wCountdownDisplay)
-		{
-			delete m_wCountdownDisplay;
+			return;
 		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	void ShowTimer()
-	{
-		Rpc(RpcDo_Owner_ShowTimer);
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
-	protected void RpcDo_Owner_ShowTimer()
-	{
-		// executed locally on players machine
-
-		// Disable countdown/timer if new overlay will be displayed
-		m_bCoutdownRunning = false;
-		m_bTimerRunning = false;
 		
-		// Remove previously displays
-		RemoveOverlay();
-		RemoveCountdown();
-		RemoveTimer();
-		
-		m_wTimerDisplay = GetGame().GetWorkspace().CreateWidgets(m_sCountdownTimer);
-		
-		m_bTimerRunning = true;
-		
-		m_iTimerDuration = 0;
-		
-		UpdateTimer();
-		
-		// kill every previously running process
-		GetGame().GetCallqueue().Remove(UpdateTimer);
 		GetGame().GetCallqueue().Remove(UpdateCountdown);
 		
-		GetGame().GetCallqueue().CallLater(UpdateTimer, 1000, true); // every second
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	protected void UpdateTimer()
-	{
-		if (!m_bTimerRunning)
-		{
-			GetGame().GetCallqueue().Remove(UpdateTimer);
-			return;
-		}
-		
-		int minutes = m_iTimerDuration / 60;
-		int seconds = m_iTimerDuration - (minutes * 60);
-		
-		string minutesStr;
-		string secondsStr;
-
-		if (minutes < 10)
-			minutesStr = string.Format("0%1", minutes);
-		else
-			minutesStr = string.Format("%1", minutes);
-		
-		if (seconds < 10)
-			secondsStr = string.Format("0%1", seconds);
-		else
-			secondsStr = string.Format("%1", seconds);
-		
-		if (!m_wTimerDisplay)
-			return;
-		
-		TextWidget textWidget = TextWidget.Cast(m_wTimerDisplay.FindAnyWidget("Text0"));
-		
 		if (textWidget)
-			textWidget.SetText(string.Format("%1:%2", minutesStr, secondsStr));
-
-		m_iTimerDuration++;
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	protected void RemoveTimer()
-	{
-		if (m_wTimerDisplay)
 		{
-			delete m_wTimerDisplay;
-		}	
-	}
-
-	//------------------------------------------------------------------------------------------------
-	int GetTimerDuration()
-	{
-		return m_iTimerDuration;
-	}
-			
-	//------------------------------------------------------------------------------------------------
-	void TeleportPlayer(vector pos)
-	{
-		Rpc(RpcDo_Owner_TeleportPlayer, pos);
+			textWidget.SetColor(new Color(1.0, 0.0, 0.0, 1.0));
+			SCR_UISoundEntity.SoundEvent(SCR_SoundEvent.SOUND_SIREN);
+		}
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
-	protected void RpcDo_Owner_TeleportPlayer(vector pos)
-	{
-		// executed locally on players machine
-		
-		if(SCR_Global.TeleportLocalPlayer(pos, SCR_EPlayerTeleportedReason.DEFAULT))
-			Print(string.Format("OTF - Player with ID %1 successfully teleported to position %2 - Deprecated", GetPlayerId(), pos), LogLevel.NORMAL);
-		else
-			Print(string.Format("OTF - Player with ID %1 NOT successfully teleported to position %2 - Deprecated", GetPlayerId(), pos), LogLevel.WARNING);
-	}
+	// TELEPORT
+	//------------------------------------------------------------------------------------------------
 
 	//------------------------------------------------------------------------------------------------
 	void TeleportPlayerToMapPos(int playerId, int mapPos[2])
@@ -406,46 +388,31 @@ modded class SCR_PlayerController : PlayerController
 	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
 	protected void Rpc_Do_Owner_TeleportPlayerToMapPos(int playerId, int mapPos[2])
 	{
-		// executed locally on players machine
-		
-		IEntity playerEntity = GetGame().GetPlayerManager().GetPlayerControlledEntity(playerId);
-		
-		if (!playerEntity)
+		GRAD_OnTheFlyManager otfManager = GRAD_OnTheFlyManager.GetInstance();
+		if (!otfManager || !GetGame().GetPlayerManager().GetPlayerControlledEntity(playerId))
 		{
-			Print(string.Format("OTF - Player entity missing; skipping teleport"), LogLevel.WARNING);
+			Print("OTF - Player entity or manager missing; skipping teleport", LogLevel.WARNING);
 			return;
 		}
 		
-		Print(string.Format("OTF - Player with ID %1 has position %2", playerId, playerEntity.GetOrigin()), LogLevel.NORMAL);
-		
-		bool teleportSuccessful = false;
-		
-		GRAD_OnTheFlyManager otfManager = GRAD_OnTheFlyManager.GetInstance();
-		
-		vector newWorldPos;
-		
-		int teleportAttemptsCounter = 0;
-		
-		while (!teleportSuccessful)
+		// spread the players around the position
+		vector worldPos;
+		for (int attempt = 0; attempt < 5; attempt++)
 		{
-			if (teleportAttemptsCounter >= 5)
+			int spreadPos[2];
+			spreadPos[0] = mapPos[0] + Math.RandomFloat(-30, 30);
+			spreadPos[1] = mapPos[1] + Math.RandomFloat(-30, 30);
+			
+			worldPos = otfManager.MapPosToWorldPos(spreadPos);
+			
+			if (SCR_Global.TeleportLocalPlayer(worldPos, SCR_EPlayerTeleportedReason.DEFAULT))
 			{
-				ShowHint("Teleport not successful. Contact your Game Master for manual teleport.", "On The Fly", 10, false);
-				Print(string.Format("OTF - Player with ID %1 NOT successfully teleported to position %2", GetPlayerId(), newWorldPos), LogLevel.NORMAL);
-				break;
+				Print(string.Format("OTF - Player with ID %1 successfully teleported to position %2", playerId, worldPos), LogLevel.NORMAL);
+				return;
 			}
-			
-			mapPos[0] = mapPos[0] + Math.RandomFloat(-30, 30);
-			mapPos[1] = mapPos[1] + Math.RandomFloat(-30, 30);
-			
-			newWorldPos = otfManager.MapPosToWorldPos(mapPos);
-			
-			teleportSuccessful = SCR_Global.TeleportLocalPlayer(newWorldPos, SCR_EPlayerTeleportedReason.DEFAULT);
-			
-			if (teleportSuccessful)
-				Print(string.Format("OTF - Player with ID %1 successfully teleported to position %2", GetPlayerId(), newWorldPos), LogLevel.NORMAL);
-			
-			teleportAttemptsCounter++;
 		}
+		
+		Print(string.Format("OTF - Player with ID %1 NOT successfully teleported to position %2", playerId, worldPos), LogLevel.WARNING);
+		SCR_HintManagerComponent.ShowCustomHint("Teleport not successful. Contact your Game Master for manual teleport.", "On The Fly", 10);
 	}
-};
+}

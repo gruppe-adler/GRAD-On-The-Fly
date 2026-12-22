@@ -6,9 +6,59 @@ GenericEntity : "{46F077BDA1AF95B2}PrefabsEditable/Auto/Props/Industrial/E_Barre
   ADM_ShopComponent "{5EFAFA082FC1C8DA}" {
    m_ShopName "OTF OPFOR Shop"
    m_Categories {
-    "{BD4950A188201509}Configs/ShopCategories/Rifles.conf" "{F33BFD2C8453B27F}Configs/ShopCategories/MachineGuns.conf" "{3F39EFFFE7E8E753}Configs/ShopCategories/Magazines.conf" "{97BB2041EFC236DC}Configs/ShopCategories/Explosives.conf" "{211556D7ACE2140B}Configs/ShopCategories/Grenades.conf" "{6A0CDFB7108A69E7}Configs/ShopCategories/Launchers.conf" "{C6A3C02F85B92641}Configs/ShopCategories/Rockets.conf" "{EA73C8038D88FDB3}Configs/ShopCategories/Backpacks.conf" "{AE221453FBEB14D7}Configs/ShopCategories/Fortifications.conf"
+    "{BD4950A188201509}Configs/ShopCategories/Rifles.conf" "{F33BFD2C8453B27F}Configs/ShopCategories/MachineGuns.conf" "{3F39EFFFE7E8E753}Configs/ShopCategories/Magazines.conf" "{97BB2041EFC236DC}Configs/ShopCategories/Explosives.conf" "{211556D7ACE2140B}Configs/ShopCategories/Grenades.conf" "{6A0CDFB7108A69E7}Configs/ShopCategories/Launchers.conf" "{C6A3C02F85B92641}Configs/ShopCategories/Rockets.conf" "{67C1A0F3911C2B42}Configs/ShopCategories/Mortars.conf" "{EA73C8038D88FDB3}Configs/ShopCategories/Backpacks.conf" "{AE221453FBEB14D7}Configs/ShopCategories/Fortifications.conf"
    }
    m_AdditionalMerchandise {
+    ADM_ShopMerchandise "{67C1A0F391303017}" {
+     m_Merchandise GRAD_MerchandiseStaticWeapon "{67C1A0F391303018}" {
+      m_sPrefab "{D1FFE458E8AC4BDB}Prefabs/Weapons/Mortars/2B14/Mortar_2B14.et"
+     }
+     m_BuyPayment {
+      ADM_PaymentMethodCurrency "{67C1A0F391303019}" {
+       m_Quantity 1500
+      }
+     }
+    }
+    ADM_ShopMerchandise "{67C1A0F39130301A}" {
+     m_Merchandise ADM_MerchandiseItem "{67C1A0F39130301B}" {
+      m_sPrefab "{98EC9C526AFBA282}Prefabs/Weapons/Ammo/Ammo_Shell_82mm_HE_O832DU.et"
+     }
+     m_BuyPayment {
+      ADM_PaymentMethodCurrency "{67C1A0F39130301C}" {
+       m_Quantity 100
+      }
+     }
+    }
+    ADM_ShopMerchandise "{67C1A0F39130301D}" {
+     m_Merchandise ADM_MerchandiseItem "{67C1A0F39130301E}" {
+      m_sPrefab "{A544A2C131DE2C64}Prefabs/Weapons/Ammo/Ammo_Shell_82mm_Smoke_D832DU.et"
+     }
+     m_BuyPayment {
+      ADM_PaymentMethodCurrency "{67C1A0F39130301F}" {
+       m_Quantity 50
+      }
+     }
+    }
+    ADM_ShopMerchandise "{67C1A0F391303020}" {
+     m_Merchandise ADM_MerchandiseItem "{67C1A0F391303021}" {
+      m_sPrefab "{C8A906FB198D1A33}Prefabs/Weapons/Ammo/Ammo_Shell_82mm_Illum_S832S.et"
+     }
+     m_BuyPayment {
+      ADM_PaymentMethodCurrency "{67C1A0F391303022}" {
+       m_Quantity 30
+      }
+     }
+    }
+    ADM_ShopMerchandise "{67C1A0F391303023}" {
+     m_Merchandise ADM_MerchandiseItem "{67C1A0F391303024}" {
+      m_sPrefab "{B41607EAB58A4252}Prefabs/Items/Equipment/BallisticTable/BallisticTable_USSR.et"
+     }
+     m_BuyPayment {
+      ADM_PaymentMethodCurrency "{67C1A0F391303025}" {
+       m_Quantity 10
+      }
+     }
+    }
     ADM_ShopMerchandise "{5EFAFA0833468140}" {
      m_Merchandise ADM_MerchandiseItem "{5EFAFA083912A160}" {
       m_sPrefab "{E5912E45754CD421}Prefabs/Weapons/Magazines/Magazine_545x39_AK_30rnd_Tracer.et"

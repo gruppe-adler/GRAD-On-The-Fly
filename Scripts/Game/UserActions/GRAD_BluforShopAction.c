@@ -1,46 +1,27 @@
 //------------------------------------------------------------------------------------------------
 class GRAD_BluforShopAction : ADM_ShopAction
 {
+	protected static const int OPEN_DURATION = 15 * 60; //!< seconds of the GAME phase
+	
+	//------------------------------------------------------------------------------------------------
+	protected bool IsShopOpen()
+	{
+		EOnTheFlyPhase phase = GRAD_OTF_Utils.GetPhase();
+		if (phase != EOnTheFlyPhase.BLUFOR && phase != EOnTheFlyPhase.GAME)
+			return false;
+		
+		return GRAD_OTF_Utils.IsWithinGameTime(OPEN_DURATION);
+	}
+	
 	//------------------------------------------------------------------------------------------------
 	override bool CanBeShownScript(IEntity user)
 	{
-		GRAD_OnTheFlyManager otfManager = GRAD_OnTheFlyManager.GetInstance();
-		
-		if(!otfManager)
-			return false;
-		
-		int otfPhase = otfManager.GetOnTheFlyPhase();
-		
-		if(!((otfPhase == EOnTheFlyPhase.BLUFOR) || (otfPhase == EOnTheFlyPhase.GAME)))
-			return false;
-
-		SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerController());
-		if (playerController.GetTimerDuration() > (15 * 60))
-			return false;
-		
-		return true;
+		return super.CanBeShownScript(user) && IsShopOpen();
 	}
 
 	//------------------------------------------------------------------------------------------------
 	override bool CanBePerformedScript(IEntity user)
- 	{
-		if ( !super.CanBePerformedScript( user ) )
-			return false;
-		
-		GRAD_OnTheFlyManager otfManager = GRAD_OnTheFlyManager.GetInstance();
-		
-		if(!otfManager)
-			return false;
-		
-		int otfPhase = otfManager.GetOnTheFlyPhase();
-		
-		if(!((otfPhase == EOnTheFlyPhase.BLUFOR) || (otfPhase == EOnTheFlyPhase.GAME)))
-			return false;
-
-		SCR_PlayerController playerController = SCR_PlayerController.Cast(GetGame().GetPlayerController());
-		if (playerController.GetTimerDuration() > (15 * 60))
-			return false;
-		
-		return true;
- 	}
-};
+	{
+		return super.CanBePerformedScript(user) && IsShopOpen();
+	}
+}

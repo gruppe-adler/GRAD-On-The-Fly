@@ -18,6 +18,9 @@ modded class SCR_MapMarkerManagerComponent : SCR_BaseGameModeComponent
 		
 		GRAD_OnTheFlyManager otfManager = GRAD_OnTheFlyManager.GetInstance();
 		
+		if (!otfManager)
+			return;
+		
 		otfManager.OnSynchedMarkerAdded(marker);
 	}
 }
