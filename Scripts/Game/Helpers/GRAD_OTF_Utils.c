@@ -1,6 +1,6 @@
 //------------------------------------------------------------------------------------------------
 //! Shared helpers for faction, slot and phase questions. The COALITION Lobby uses the faction keys
-//! BLUFOR/OPFOR, vanilla content uses US/USSR; everything in this mod works with the "side" returned here.
+//! BLUFOR/OPFOR, vanilla content uses US/USSR, RHS uses RHS_USAF/RHS_AFRF; everything in this mod works with the "side" returned here.
 class GRAD_OTF_Utils
 {
 	static const string SIDE_BLUFOR = "BLUFOR";
@@ -11,10 +11,10 @@ class GRAD_OTF_Utils
 	//! \return SIDE_BLUFOR, SIDE_OPFOR or SIDE_NONE
 	static string FactionKeyToSide(string factionKey)
 	{
-		if (factionKey == "BLUFOR" || factionKey == "US")
+		if (factionKey == "BLUFOR" || factionKey == "US" || factionKey == "RHS_USAF")
 			return SIDE_BLUFOR;
 
-		if (factionKey == "OPFOR" || factionKey == "USSR")
+		if (factionKey == "OPFOR" || factionKey == "USSR" || factionKey == "RHS_AFRF")
 			return SIDE_OPFOR;
 
 		return SIDE_NONE;

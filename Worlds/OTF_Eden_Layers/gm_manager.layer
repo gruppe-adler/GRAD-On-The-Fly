@@ -226,14 +226,14 @@ COA_Gamemode COA_Lobby : "{6A996BBFCEB37E78}Prefabs/!Systems/!Lobby/COA_Lobby.et
  m_iINDFORTickets 0
  m_iCIVTickets 0
  m_BLUFORGearScriptSettings COA_GearScriptContainer "{64570ACB9B419A7B}" {
-  m_rGearScript "{67C1A0F3911C2B40}Configs/Gearscripts/OTF_GS_US80s.conf"
+  m_rGearScript "{67C1A0F3911C2B50}Configs/Gearscripts/OTF_GS_USMC.conf"
   m_bEnableBFT 1
   m_bEnableLeadershipRadios 1
   m_bEnableGIRadios 0
   m_bEnableRTORadios 1
  }
  m_OPFORGearScriptSettings COA_GearScriptContainer "{64570ACB9B11EAAD}" {
-  m_rGearScript "{67C1A0F3911C2B41}Configs/Gearscripts/OTF_GS_USSR80s.conf"
+  m_rGearScript "{67C1A0F3911C2B51}Configs/Gearscripts/OTF_GS_RussianArmy.conf"
   m_bEnableBFT 1
   m_bEnableLeadershipRadios 1
   m_bEnableGIRadios 0

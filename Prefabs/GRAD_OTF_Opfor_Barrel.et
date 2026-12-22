@@ -6,7 +6,7 @@ GenericEntity : "{46F077BDA1AF95B2}PrefabsEditable/Auto/Props/Industrial/E_Barre
   ADM_ShopComponent "{5EFAFA082FC1C8DA}" {
    m_ShopName "OTF OPFOR Shop"
    m_Categories {
-    "{BD4950A188201509}Configs/ShopCategories/Rifles.conf" "{F33BFD2C8453B27F}Configs/ShopCategories/MachineGuns.conf" "{3F39EFFFE7E8E753}Configs/ShopCategories/Magazines.conf" "{97BB2041EFC236DC}Configs/ShopCategories/Explosives.conf" "{211556D7ACE2140B}Configs/ShopCategories/Grenades.conf" "{6A0CDFB7108A69E7}Configs/ShopCategories/Launchers.conf" "{C6A3C02F85B92641}Configs/ShopCategories/Rockets.conf" "{67C1A0F3911C2B42}Configs/ShopCategories/Mortars.conf" "{EA73C8038D88FDB3}Configs/ShopCategories/Backpacks.conf" "{AE221453FBEB14D7}Configs/ShopCategories/Fortifications.conf"
+    "{67C1A0F3911C2B52}Configs/ShopCategories/OTF_Rifles.conf" "{F33BFD2C8453B27F}Configs/ShopCategories/MachineGuns.conf" "{3F39EFFFE7E8E753}Configs/ShopCategories/Magazines.conf" "{97BB2041EFC236DC}Configs/ShopCategories/Explosives.conf" "{211556D7ACE2140B}Configs/ShopCategories/Grenades.conf" "{6A0CDFB7108A69E7}Configs/ShopCategories/Launchers.conf" "{C6A3C02F85B92641}Configs/ShopCategories/Rockets.conf" "{67C1A0F3911C2B42}Configs/ShopCategories/Mortars.conf" "{EA73C8038D88FDB3}Configs/ShopCategories/Backpacks.conf" "{AE221453FBEB14D7}Configs/ShopCategories/Fortifications.conf"
    }
    m_AdditionalMerchandise {
     ADM_ShopMerchandise "{67C1A0F391303017}" {
@@ -61,7 +61,7 @@ GenericEntity : "{46F077BDA1AF95B2}PrefabsEditable/Auto/Props/Industrial/E_Barre
     }
     ADM_ShopMerchandise "{5EFAFA0833468140}" {
      m_Merchandise ADM_MerchandiseItem "{5EFAFA083912A160}" {
-      m_sPrefab "{E5912E45754CD421}Prefabs/Weapons/Magazines/Magazine_545x39_AK_30rnd_Tracer.et"
+      m_sPrefab "{7DD4759A10D449CE}Prefabs/Weapons/Magazines/6l23_plastic/Magazine_545x39_plastic_AK_30rnd_Tracer.et"
      }
      m_BuyPayment {
       ADM_PaymentMethodCurrency "{618C86A521BC3664}" {
@@ -71,7 +71,7 @@ GenericEntity : "{46F077BDA1AF95B2}PrefabsEditable/Auto/Props/Industrial/E_Barre
     }
     ADM_ShopMerchandise "{5EFAFA086779FEC2}" {
      m_Merchandise ADM_MerchandiseItem "{5EFAFA086F3E896C}" {
-      m_sPrefab "{0A84AA5A3884176F}Prefabs/Weapons/Magazines/Magazine_545x39_AK_30rnd_Last_5Tracer.et"
+      m_sPrefab "{FD34D121FA55CB10}Prefabs/Weapons/Magazines/6l23_plastic/Magazine_545x39_plastic_AK_30rnd_Last_5Tracer.et"
      }
      m_BuyPayment {
       ADM_PaymentMethodCurrency "{618C86A52848DC80}" {
@@ -81,7 +81,7 @@ GenericEntity : "{46F077BDA1AF95B2}PrefabsEditable/Auto/Props/Industrial/E_Barre
     }
     ADM_ShopMerchandise "{5EFAFA0869A4AAB0}" {
      m_Merchandise ADM_MerchandiseItem "{5EFAFA08755EDA9E}" {
-      m_sPrefab "{BBB50A815A2F916B}Prefabs/Weapons/Magazines/Magazine_545x39_AK_30rnd_Ball.et"
+      m_sPrefab "{1F6DC70B4798A3B4}Prefabs/Weapons/Magazines/6l23_plastic/Magazine_545x39_plastic_AK_30rnd_Ball.et"
      }
      m_BuyPayment {
       ADM_PaymentMethodCurrency "{618C86A53640B6F0}" {
@@ -91,7 +91,7 @@ GenericEntity : "{46F077BDA1AF95B2}PrefabsEditable/Auto/Props/Industrial/E_Barre
     }
     ADM_ShopMerchandise "{5EFC9E9CAE72242C}" {
      m_Merchandise ADM_MerchandiseItem "{5EFC9E9CB5F5D6D5}" {
-      m_sPrefab "{FA5C25BF66A53DCF}Prefabs/Weapons/Rifles/AK74/Rifle_AK74.et"
+      m_sPrefab "{805927DD98352C9B}Prefabs/Weapons/Rifles/AK74M/Rifle_AK74M_npz_rail_1p87.et"
      }
      m_BuyPayment {
       ADM_PaymentMethodCurrency "{618C86A5387AB37D}" {
@@ -231,7 +231,7 @@ GenericEntity : "{46F077BDA1AF95B2}PrefabsEditable/Auto/Props/Industrial/E_Barre
     }
     ADM_ShopMerchandise "{5F0ABB10B55AE411}" {
      m_Merchandise ADM_MerchandiseItem "{5F0ABB10B6FC94C7}" {
-      m_sPrefab "{A7AF84C6C58BA3E8}Prefabs/Weapons/MachineGuns/RPK74/MG_RPK74.et"
+      m_sPrefab "{4EF6890D756306D1}Prefabs/Weapons/MachineGuns/RPK74M/MG_RPK74M.et"
      }
      m_BuyPayment {
       ADM_PaymentMethodCurrency "{618C86A4AE96FC9A}" {
@@ -261,7 +261,7 @@ GenericEntity : "{46F077BDA1AF95B2}PrefabsEditable/Auto/Props/Industrial/E_Barre
     }
     ADM_ShopMerchandise "{5F0ABB1013C3B7FE}" {
      m_Merchandise ADM_MerchandiseItem "{5F0ABB101D8E1418}" {
-      m_sPrefab "{D78C667F59829717}Prefabs/Weapons/Magazines/Magazine_545x39_RPK_45rnd_4Ball_1Tracer.et"
+      m_sPrefab "{52FE3E0398FEEBC4}Prefabs/Weapons/Magazines/6l26/Magazine_545x39_plastic_6l26_45_4Ball_1Tracer.et"
      }
      m_BuyPayment {
       ADM_PaymentMethodCurrency "{618C86A4D4630B16}" {
@@ -271,7 +271,7 @@ GenericEntity : "{46F077BDA1AF95B2}PrefabsEditable/Auto/Props/Industrial/E_Barre
     }
     ADM_ShopMerchandise "{5F0ABB1046EC9AE1}" {
      m_Merchandise ADM_MerchandiseItem "{5F0ABB1042935F0A}" {
-      m_sPrefab "{BC74DAC891D48540}Prefabs/Weapons/Magazines/Magazine_545x39_RPK_45rnd_Ball.et"
+      m_sPrefab "{DBDDFA7E6E392CBF}Prefabs/Weapons/Magazines/6l26/Magazine_545x39_plastic_6l26_45_ball.et"
      }
      m_BuyPayment {
       ADM_PaymentMethodCurrency "{618C86A4D2A75101}" {
@@ -281,7 +281,7 @@ GenericEntity : "{46F077BDA1AF95B2}PrefabsEditable/Auto/Props/Industrial/E_Barre
     }
     ADM_ShopMerchandise "{5F0ABB1053DD68B4}" {
      m_Merchandise ADM_MerchandiseItem "{5F0ABB105CC62910}" {
-      m_sPrefab "{5897D01F41DB5D2D}Prefabs/Weapons/Magazines/Magazine_545x39_RPK_45rnd_Tracer.et"
+      m_sPrefab "{CD21D42623717E8F}Prefabs/Weapons/Magazines/6l26/Magazine_545x39_plastic_6l26_45_tracer.et"
      }
      m_BuyPayment {
       ADM_PaymentMethodCurrency "{618C86A4D9F95EEA}" {
@@ -291,7 +291,7 @@ GenericEntity : "{46F077BDA1AF95B2}PrefabsEditable/Auto/Props/Industrial/E_Barre
     }
     ADM_ShopMerchandise "{5F0ABB29041BE829}" {
      m_Merchandise ADM_MerchandiseItem "{5F0ABB29010C2C49}" {
-      m_sPrefab "{41A9C55B61F375F0}Prefabs/Items/Equipment/Backpacks/Backpack_Kolobok.et"
+      m_sPrefab "{924B2ABFFF994188}Prefabs/Items/Equipment/Backpacks/backpack_Ratnik_6sh117/Backpack_Ratnik_6sh117.et"
      }
      m_BuyPayment {
       ADM_PaymentMethodCurrency "{618C86A4E2571286}" {
