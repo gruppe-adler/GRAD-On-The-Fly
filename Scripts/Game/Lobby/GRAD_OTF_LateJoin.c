@@ -3,8 +3,8 @@
 //
 // The COALITION Lobby puts late joiners into the spectator and leaves them there:
 // - m_bLockUnusedSlots locks all open slots when the safestart ends (switched off in our layers)
-// - the slotting phase stays where the admin left it. If the mission was started in phase 1 or 2, only
-//   leader, medic and specialist slots can be taken for the rest of the round
+// - the slotting phase stays where the admin left it. If the mission was started before the last
+//   phase, only the slots open by then (e.g. leaders and medics) can be taken for the rest of the round
 // - nothing tells them that they could take a slot
 // - the slotting menu only lets them spawn if it is showing the side of their slot, which fails e.g. when an
 //   admin puts them into a slot
@@ -20,10 +20,11 @@ modded class COA_Gamemode
 	override protected void OnGamemodeStateChanged()
 	{
 		// before super, which lets the players in
-		if (Replication.IsServer() && m_GamemodeState == COA_EGamemodeState.GAME && m_SlottingState != COA_ESlottingState.EVERYONE)
+		if (Replication.IsServer() && m_GamemodeState == COA_EGamemodeState.GAME)
 		{
-			m_SlottingState = COA_ESlottingState.EVERYONE;
-			Replication.BumpMe();
+			// step by step: each step also draws the slots that are given away by roll, until then they stay closed
+			while (m_SlottingState < COA_ESlottingState.EVERYONE)
+				AdvanceSlottingState();
 		}
 		
 		super.OnGamemodeStateChanged();
