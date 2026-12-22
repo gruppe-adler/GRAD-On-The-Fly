@@ -25,6 +25,7 @@ COA_Gamemode COA_Lobby : "{6A996BBFCEB37E78}Prefabs/!Systems/!Lobby/COA_Lobby.et
  m_bRespawnEnabled 0
  m_bWaveRespawn 0
  m_bRallyPointsEnabled 0
+ m_bSafestartEnabledOnMissionStart 0
  m_iTimeLimitMinutes 60
  m_bLockUnusedSlots 0
  m_bUseCVON 0

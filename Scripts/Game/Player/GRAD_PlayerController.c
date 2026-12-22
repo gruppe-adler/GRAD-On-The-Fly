@@ -4,15 +4,13 @@ modded class SCR_PlayerController : PlayerController
 	[Attribute(defvalue: "{257513225CC1D5FB}UI/OTF/OTF_Overlay.layout")]
 	protected ResourceName m_sOverlay;
 	
-	[Attribute(defvalue: "{B764E0A789AF2F5F}UI/OTF/OTF_CountdownTimer.layout")]
-	protected ResourceName m_sCountdownTimer;
-	
 	protected static const string OTF_ACTION_CONFIRM_SPAWN = "GRAD_OTF_ConfirmSpawn";
 	
 	protected Widget m_wOverlayDisplay;
-	protected Widget m_wClockDisplay;
 	
-	protected int m_iCountdownDuration;
+	protected static const int OTF_OPEN_MAP_INTERVAL = 500; // ms
+	protected static const int OTF_OPEN_MAP_ATTEMPTS = 120;
+	protected int m_iOpenMapAttempts;
 	
 	protected ref GRAD_MapMarkerUI m_MapMarkerUI;
 	protected ref SCR_MapMarkerBase m_SpawnPreviewMarker;
@@ -49,7 +47,7 @@ modded class SCR_PlayerController : PlayerController
 		if (GetGame().GetCallqueue())
 		{
 			GetGame().GetCallqueue().Remove(RemoveOverlay);
-			GetGame().GetCallqueue().Remove(UpdateCountdown);
+			GetGame().GetCallqueue().Remove(TryOpenSpawnMap);
 		}
 	}
 	
@@ -74,6 +72,53 @@ modded class SCR_PlayerController : PlayerController
 		
 		return (phase == EOnTheFlyPhase.OPFOR && side == GRAD_OTF_Utils.SIDE_OPFOR)
 			|| (phase == EOnTheFlyPhase.BLUFOR && side == GRAD_OTF_Utils.SIDE_BLUFOR);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Server: open the map of this player, they have to choose the spawn point of their side
+	void OpenSpawnMap()
+	{
+		Rpc(RpcDo_Owner_OpenSpawnMap);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
+	protected void RpcDo_Owner_OpenSpawnMap()
+	{
+		m_iOpenMapAttempts = 0;
+		GetGame().GetCallqueue().Remove(TryOpenSpawnMap);
+		GetGame().GetCallqueue().CallLater(TryOpenSpawnMap, OTF_OPEN_MAP_INTERVAL, true);
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! The round starts right after the lobby: the phase, the character or its map may not be there yet
+	protected void TryOpenSpawnMap()
+	{
+		m_iOpenMapAttempts++;
+		
+		SCR_MapEntity mapEntity = SCR_MapEntity.GetMapInstance();
+		if (m_iOpenMapAttempts > OTF_OPEN_MAP_ATTEMPTS || (mapEntity && mapEntity.IsOpen()))
+		{
+			GetGame().GetCallqueue().Remove(TryOpenSpawnMap);
+			return;
+		}
+		
+		// don't interrupt somebody who is in a menu
+		if (!IsChoosingSpawn() || GetGame().GetMenuManager().IsAnyMenuOpen())
+			return;
+		
+		SCR_ChimeraCharacter character = GRAD_OTF_Utils.GetLivingCharacter(GetPlayerId());
+		if (!character)
+			return;
+		
+		SCR_GadgetManagerComponent gadgetManager = SCR_GadgetManagerComponent.GetGadgetManager(character);
+		if (!gadgetManager)
+			return;
+		
+		// already in their hands: it is about to open
+		IEntity mapGadget = gadgetManager.GetGadgetByType(EGadgetType.MAP);
+		if (mapGadget && gadgetManager.GetHeldGadget() != mapGadget)
+			gadgetManager.SetGadgetMode(mapGadget, EGadgetMode.IN_HAND, true);
 	}
 	
 	//------------------------------------------------------------------------------------------------
@@ -245,7 +290,7 @@ modded class SCR_PlayerController : PlayerController
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	// OVERLAY AND COUNTDOWN
+	// OVERLAY
 	//------------------------------------------------------------------------------------------------
 	
 	//------------------------------------------------------------------------------------------------
@@ -259,7 +304,6 @@ modded class SCR_PlayerController : PlayerController
 	protected void RpcDo_Owner_ShowOverlay(string message, int duration)
 	{
 		RemoveOverlay();
-		RemoveClock();
 		
 		m_wOverlayDisplay = GetGame().GetWorkspace().CreateWidgets(m_sOverlay);
 		if (!m_wOverlayDisplay)
@@ -275,25 +319,7 @@ modded class SCR_PlayerController : PlayerController
 	}
 	
 	//------------------------------------------------------------------------------------------------
-	void ShowCountdown(int duration)
-	{
-		Rpc(RpcDo_Owner_ShowCountdown, duration);
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	[RplRpc(RplChannel.Reliable, RplRcver.Owner)]
-	protected void RpcDo_Owner_ShowCountdown(int duration)
-	{
-		RemoveOverlay();
-		CreateClock();
-		
-		m_iCountdownDuration = duration;
-		UpdateCountdown();
-		GetGame().GetCallqueue().CallLater(UpdateCountdown, 1000, true);
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	//! Remove overlay and clock, e.g. for the replay
+	//! Remove the overlay, e.g. for the replay
 	void ClearOnTheFlyHud()
 	{
 		Rpc(RpcDo_Owner_ClearOnTheFlyHud);
@@ -304,7 +330,6 @@ modded class SCR_PlayerController : PlayerController
 	protected void RpcDo_Owner_ClearOnTheFlyHud()
 	{
 		RemoveOverlay();
-		RemoveClock();
 	}
 	
 	//------------------------------------------------------------------------------------------------
@@ -316,62 +341,6 @@ modded class SCR_PlayerController : PlayerController
 			m_wOverlayDisplay.RemoveFromHierarchy();
 		
 		m_wOverlayDisplay = null;
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	protected void CreateClock()
-	{
-		RemoveClock();
-		m_wClockDisplay = GetGame().GetWorkspace().CreateWidgets(m_sCountdownTimer);
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	protected void RemoveClock()
-	{
-		GetGame().GetCallqueue().Remove(UpdateCountdown);
-		
-		if (m_wClockDisplay)
-			m_wClockDisplay.RemoveFromHierarchy();
-		
-		m_wClockDisplay = null;
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	//! \return the text widget of the clock, null if there is none
-	protected TextWidget SetClock(int totalSeconds)
-	{
-		if (!m_wClockDisplay)
-			return null;
-		
-		TextWidget textWidget = TextWidget.Cast(m_wClockDisplay.FindAnyWidget("Text0"));
-		if (!textWidget)
-			return null;
-		
-		int minutes = totalSeconds / 60;
-		int seconds = totalSeconds - (minutes * 60);
-		textWidget.SetText(string.Format("%1:%2", minutes.ToString(2), seconds.ToString(2)));
-		
-		return textWidget;
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	protected void UpdateCountdown()
-	{
-		TextWidget textWidget = SetClock(m_iCountdownDuration);
-		
-		if (m_iCountdownDuration > 0)
-		{
-			m_iCountdownDuration--;
-			return;
-		}
-		
-		GetGame().GetCallqueue().Remove(UpdateCountdown);
-		
-		if (textWidget)
-		{
-			textWidget.SetColor(new Color(1.0, 0.0, 0.0, 1.0));
-			SCR_UISoundEntity.SoundEvent(SCR_SoundEvent.SOUND_SIREN);
-		}
 	}
 	
 	//------------------------------------------------------------------------------------------------

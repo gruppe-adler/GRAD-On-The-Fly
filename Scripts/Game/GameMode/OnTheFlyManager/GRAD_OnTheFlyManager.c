@@ -39,8 +39,8 @@ class GRAD_OnTheFlyManager : GenericEntity
 	protected int m_iDeleteFortificationsDelay;
 	
 	protected static const string HINT_TITLE = "On The Fly";
-	protected static const int SETUP_PHASE_COUNTDOWN = 5 * 60; // seconds
 	protected static const int LATE_JOIN_RADIUS = 30; // m around the spawn point of the side
+	protected static const float ROAD_SEARCH_RADIUS = 200; // spawn points are moved to a road within this distance
 	
 	protected bool m_bDebug;
 	
@@ -163,7 +163,6 @@ class GRAD_OnTheFlyManager : GenericEntity
 		
 		ClearSpawnPreview();
 		
-		GetGame().GetCallqueue().Remove(ShowPhaseClockToAll);
 		GetGame().GetCallqueue().Remove(DeleteFortificationsFromOpforInventories);
 		
 		switch (phase)
@@ -430,6 +429,7 @@ class GRAD_OnTheFlyManager : GenericEntity
 		
 		int markerPos[2];
 		marker.GetWorldPos(markerPos);
+		SnapToNearestRoad(markerPos);
 		
 		if (markerText == "debug")
 		{
@@ -484,6 +484,9 @@ class GRAD_OnTheFlyManager : GenericEntity
 		// silently ignore ordinary map clicks: not this side's turn, or it has already spawned
 		if (!IsSpawnPhaseOf(side) || (side == GRAD_OTF_Utils.SIDE_OPFOR && m_OpforBarrel))
 			return;
+		
+		// before the checks and the preview, so that everybody sees where they will really spawn
+		SnapToNearestRoad(mapPos);
 		
 		string error = GetSpawnError(side, mapPos);
 		if (!error.IsEmpty())
@@ -549,6 +552,68 @@ class GRAD_OnTheFlyManager : GenericEntity
 			return m_iOnTheFlyPhase == EOnTheFlyPhase.BLUFOR;
 		
 		return false;
+	}
+	
+	//------------------------------------------------------------------------------------------------
+	//! Moves the position to the nearest road. Without a road within ROAD_SEARCH_RADIUS it stays as it is.
+	protected void SnapToNearestRoad(inout int mapPos[2])
+	{
+		SCR_AIWorld aiWorld = SCR_AIWorld.Cast(GetGame().GetAIWorld());
+		if (!aiWorld)
+			return;
+		
+		RoadNetworkManager roadManager = aiWorld.GetRoadNetworkManager();
+		if (!roadManager)
+			return;
+		
+		// distances are measured on the map, the height of the road doesn't matter
+		vector center = Vector(mapPos[0], 0, mapPos[1]);
+		vector extents = Vector(ROAD_SEARCH_RADIUS, 10000, ROAD_SEARCH_RADIUS);
+		
+		array<BaseRoad> roads = {};
+		roadManager.GetRoadsInAABB(center - extents, center + extents, roads);
+		
+		float closestDistance = ROAD_SEARCH_RADIUS;
+		vector closestPos;
+		bool found;
+		
+		foreach (BaseRoad road : roads)
+		{
+			array<vector> points = {};
+			road.GetPoints(points);
+			
+			// the points can be far apart on straight roads, so look at the line between them
+			for (int i = 1, count = points.Count(); i < count; i++)
+			{
+				vector start = Vector(points[i - 1][0], 0, points[i - 1][2]);
+				vector segment = Vector(points[i][0], 0, points[i][2]) - start;
+				
+				float lengthSq = segment.LengthSq();
+				float fraction = 0;
+				if (lengthSq > 0)
+					fraction = Math.Clamp(vector.Dot(center - start, segment) / lengthSq, 0, 1);
+				
+				vector pos = start + segment * fraction;
+				float distance = vector.Distance(center, pos);
+				if (distance >= closestDistance)
+					continue;
+				
+				closestDistance = distance;
+				closestPos = pos;
+				found = true;
+			}
+		}
+		
+		if (!found)
+		{
+			Print(string.Format("OTF - No road within %1m of %2, using the original position", ROAD_SEARCH_RADIUS, center), LogLevel.WARNING);
+			return;
+		}
+		
+		mapPos[0] = Math.Round(closestPos[0]);
+		mapPos[1] = Math.Round(closestPos[2]);
+		
+		Print(string.Format("OTF - Spawn position moved %1m to the nearest road at %2", closestDistance, closestPos), LogLevel.NORMAL);
 	}
 	
 	//------------------------------------------------------------------------------------------------
@@ -687,40 +752,29 @@ class GRAD_OnTheFlyManager : GenericEntity
 		}
 		
 		NotifyCommanderToSpawn();
-		
-		// 1 sec after the overlay is closed
-		GetGame().GetCallqueue().CallLater(ShowPhaseClockToAll, (m_iNotificationDuration + 1) * 1000, false);
 	}
 	
 	//------------------------------------------------------------------------------------------------
+	//! Opens the map of the commander whose turn it is and tells them what to do
 	protected void NotifyCommanderToSpawn()
 	{
+		// OPFOR has spawned already, e.g. when their commander reconnects
+		if (m_iOnTheFlyPhase == EOnTheFlyPhase.OPFOR && m_OpforBarrel)
+			return;
+		
 		array<int> playerIds = {};
 		GetGame().GetPlayerManager().GetPlayers(playerIds);
 		
 		foreach (int playerId : playerIds)
 		{
-			if (GRAD_OTF_Utils.IsCommander(playerId) && IsSpawnPhaseOf(GRAD_OTF_Utils.GetPlayerSide(playerId)))
-				NotifyPlayer(playerId, "Open your map and click on a position. Your team sees your choice. Confirm it with ENTER (gamepad: Y).");
-		}
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	protected bool IsSetupPhase()
-	{
-		return m_iOnTheFlyPhase == EOnTheFlyPhase.OPFOR || m_iOnTheFlyPhase == EOnTheFlyPhase.BLUFOR;
-	}
-	
-	//------------------------------------------------------------------------------------------------
-	//! Countdown in the setup phases. In the GAME phase the lobby shows the remaining time.
-	protected void ShowPhaseClockToAll()
-	{
-		if (!IsSetupPhase())
-			return;
-		
-		foreach (SCR_PlayerController playerController : GetPlayerControllers())
-		{
-			playerController.ShowCountdown(SETUP_PHASE_COUNTDOWN);
+			if (!GRAD_OTF_Utils.IsCommander(playerId) || !IsSpawnPhaseOf(GRAD_OTF_Utils.GetPlayerSide(playerId)))
+				continue;
+			
+			SCR_PlayerController playerController = GRAD_OTF_Utils.GetPlayerController(playerId);
+			if (playerController)
+				playerController.OpenSpawnMap();
+			
+			NotifyPlayer(playerId, "Click on a position on your map. Your team sees your choice. Confirm it with ENTER (gamepad: Y).");
 		}
 	}
 	
@@ -758,14 +812,6 @@ class GRAD_OnTheFlyManager : GenericEntity
 		
 		if (m_vNoSpawnZonePos != vector.Zero)
 			ShowNoSpawnZone(playerController);
-		
-		if (!IsSetupPhase())
-			return;
-		
-		// otherwise ShowPhaseClockToAll is still to come
-		int elapsed = GetPhaseElapsedSeconds();
-		if (elapsed > m_iNotificationDuration + 1 && elapsed < SETUP_PHASE_COUNTDOWN)
-			playerController.ShowCountdown(SETUP_PHASE_COUNTDOWN - elapsed);
 		
 		if (!IsSpawnPhaseOf(GRAD_OTF_Utils.GetPlayerSide(playerId)))
 			return;

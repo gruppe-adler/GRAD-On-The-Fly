@@ -28,9 +28,9 @@ On The Fly is a simple, dynamic TvT scenario for Arma Reforger, in which OPFOR h
 ## Game Flow
 
 1. Players are distributed 2:3 between OPFOR and BLUFOR in the lobby. Whoever takes the company commander slot is the commander of their side.
-2. When the safe start ends, the OPFOR phase starts automatically. OPFOR commander chooses a starting position on the map: click on a position, then confirm it with ENTER (gamepad: Y). All OPFOR players see the marker of the commander while they choose.
+2. The OPFOR phase starts right after the lobby, there is no safe start. The map of the OPFOR commander opens automatically and they choose a starting position on the map: click on a position, then confirm it with ENTER (gamepad: Y). All OPFOR players see the marker of the commander while they choose.
 3. OPFOR players are teleported to their chosen location, can move the barrel around and can start setting up their defenses
-4. BLUFOR commander chooses a starting position on the map that is outside a specific radius around the OPFOR position (shown on map). It works the same way, with BLUFOR watching.
+4. The map of the BLUFOR commander opens and they choose a starting position on the map that is outside a specific radius around the OPFOR position (shown on map). It works the same way, with BLUFOR watching.
 5. BLUFOR players are teleported to their chosen location and can start attacking - the game begins and the round clock of 60 minutes starts
 6. When the round is decided, everybody watches a replay of the round on the map before the end screen appears
 
@@ -40,7 +40,7 @@ On The Fly is a simple, dynamic TvT scenario for Arma Reforger, in which OPFOR h
 * Whoever joins during the replay sees it from the point the others are at.
 * Dead players who reconnect stay dead.
 
-Slotting, briefing, safe start, spectator and end screen are handled by the COALITION Lobby.
+Slotting, briefing, spectator and end screen are handled by the COALITION Lobby.
 
 ## Win Conditions
 
